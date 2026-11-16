@@ -59,8 +59,17 @@ final class AppLibrary {
         folder(for: app).appendingPathComponent("signed.ipa")
     }
 
+    /// Adds a newly signed app. An older entry for the same bundle ID is
+    /// replaced (and its files deleted), so re-signing doesn't duplicate rows.
     func add(_ app: LibraryApp) {
-        apps.removeAll { $0.id == app.id }
+        let replaced = apps.filter { $0.id != app.id && $0.bundleId == app.bundleId }
+        for old in replaced {
+            try? FileManager.default.removeItem(at: folder(for: old))
+        }
+        let wasInstalled = replaced.contains { $0.installed }
+        apps.removeAll { $0.id == app.id || $0.bundleId == app.bundleId }
+        var app = app
+        app.installed = app.installed || wasInstalled
         apps.insert(app, at: 0)
         save()
     }
@@ -101,7 +110,19 @@ final class AppLibrary {
         guard let data = try? Data(contentsOf: Self.manifestURL),
               let decoded = try? JSONDecoder().decode([LibraryApp].self, from: data) else { return }
         // Drop entries whose files are gone.
-        apps = decoded.filter { FileManager.default.fileExists(atPath: folder(for: $0).path) }
+        var seen = Set<String>()
+        var kept: [LibraryApp] = []
+        // Newest first; drop older duplicates of the same bundle ID.
+        for app in decoded.sorted(by: { $0.signedAt > $1.signedAt })
+        where FileManager.default.fileExists(atPath: folder(for: app).path) {
+            if seen.insert(app.bundleId).inserted {
+                kept.append(app)
+            } else {
+                try? FileManager.default.removeItem(at: folder(for: app))
+            }
+        }
+        apps = kept
+        if kept.count != decoded.count { save() }
     }
 
     private func save() {
