@@ -97,24 +97,6 @@ struct AccountView: View {
             .task(id: teamId) {
                 if let teamId { await portal.refreshUsage(teamId: teamId) }
             }
-            .background {
-                Color.clear.sheet(isPresented: Binding(
-                    get: { portal.revokeCandidates != nil },
-                    set: { presented in if !presented { portal.answerRevoke([]) } }
-                )) {
-                    if let candidates = portal.revokeCandidates {
-                        RevokeCertificatesSheet(certificates: candidates) { portal.answerRevoke($0) }
-                    }
-                }
-            }
-            .sheet(isPresented: Binding(
-                get: { account.pendingPrompt != nil },
-                set: { presented in if !presented { account.answerPrompt(.cancel) } }
-            )) {
-                if let prompt = account.pendingPrompt {
-                    TwoFactorSheet(prompt: prompt) { account.answerPrompt($0) }
-                }
-            }
         }
     }
 }

@@ -13,6 +13,7 @@ use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, Layer};
 mod auth;
 mod logging;
 mod portal;
+mod signing;
 mod storage;
 
 pub use auth::{
@@ -25,6 +26,7 @@ pub use portal::{
     SigningExport, app_id_usage, ensure_certificate, export_signing_bundle, read_pairing_file,
     register_device,
 };
+pub use signing::{IpaInfo, SignOptions, SignProgress, SignedApp, inspect_ipa, sign_ipa};
 pub use storage::SecureStore;
 
 uniffi::setup_scaffolding!();

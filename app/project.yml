@@ -26,6 +26,12 @@ targets:
         CFBundleDisplayName: Signer
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: iOS App
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.apple.itunes.ipa
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:

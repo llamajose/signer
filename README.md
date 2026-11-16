@@ -58,14 +58,21 @@ Re-run `build-core.sh` after any change under `core/`, and `xcodegen` after addi
 cargo run -p signer-core --example signin_smoke -- someone@example.com wrongpassword
 ```
 
-Runs the same Rust sign-in code the app uses (anisette provisioning + Apple's SRP handshake) with an in-memory store. A fake account should end with `Auth error -20970`.
+```sh
+cargo run -p signer-core --example inspect -- ~/Downloads/*.ipa
+SIGNER_TEST_IPA=path/to/app.ipa cargo test -p signer-core --lib -- --ignored
+```
+
+The first prints what Signer reads from IPAs; the second runs extract → bundle-ID/name edits → repackage on a real IPA (no signing).
+
+The sign-in smoke test runs the same Rust sign-in code the app uses (anisette provisioning + Apple's SRP handshake) with an in-memory store. A fake account should end with `Auth error -20970`.
 
 ## Status
 
 - [x] Step 1: project skeleton, Rust core loads in the app, logs flow Rust → Logs tab
 - [x] Step 2: Apple ID login (SRP + anisette + 2FA), Keychain-backed storage, auto sign-in on launch
 - [x] Step 3: dev portal: certificate (stored key, reuse, revoke prompt), device registration from a pairing file, App ID usage, p12 + wildcard mobileprovision zip export (paid accounts)
-- [ ] Step 4: signing
+- [x] Step 4: signing on device: IPA inspect (name, icon, extensions), custom bundle ID/name (extension IDs rewritten), remove extensions, increased memory limit, App IDs + app groups + profiles via isideload, signed IPA kept and shareable, "Open in Signer" for .ipa files
 - [ ] Step 5: install over LocalDevVPN with a pairing file
 - [ ] Step 6: refresh
 - [ ] Step 7: full UI

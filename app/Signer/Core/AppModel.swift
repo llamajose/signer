@@ -11,7 +11,10 @@ final class AppModel {
         case failed(message: String)
     }
 
+    enum Tab: Hashable { case apps, `import`, account, logs }
+
     private(set) var coreState: CoreState = .starting
+    var selectedTab: Tab = .apps
 
     var isCoreReady: Bool {
         if case .ready = coreState { true } else { false }

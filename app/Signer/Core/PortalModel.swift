@@ -151,6 +151,9 @@ final class PortalModel {
 
     // MARK: Revoke handshake
 
+    /// Handed to Rust for any call that may hit Apple's certificate limit.
+    var certificateLimitHandler: CertificateLimitHandler { RevokeBridge(model: self) }
+
     fileprivate func askWhichToRevoke(_ certificates: [PortalCertificate]) async -> [String] {
         revokeContinuation?.resume(returning: [])
         return await withCheckedContinuation { continuation in

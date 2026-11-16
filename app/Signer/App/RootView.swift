@@ -1,16 +1,44 @@
 import SwiftUI
 
 struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AccountModel.self) private var account
+    @Environment(PortalModel.self) private var portal
+
     var body: some View {
-        TabView {
+        @Bindable var model = model
+        TabView(selection: $model.selectedTab) {
             AppsView()
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
+                .tag(AppModel.Tab.apps)
             ImportView()
                 .tabItem { Label("Import", systemImage: "square.and.arrow.down") }
+                .tag(AppModel.Tab.import)
             AccountView()
                 .tabItem { Label("Account", systemImage: "person.crop.circle") }
+                .tag(AppModel.Tab.account)
             LogsView()
                 .tabItem { Label("Logs", systemImage: "list.bullet.rectangle") }
+                .tag(AppModel.Tab.logs)
+        }
+        // App-wide prompts: they can be triggered from any tab.
+        .sheet(isPresented: Binding(
+            get: { account.pendingPrompt != nil },
+            set: { presented in if !presented { account.answerPrompt(.cancel) } }
+        )) {
+            if let prompt = account.pendingPrompt {
+                TwoFactorSheet(prompt: prompt) { account.answerPrompt($0) }
+            }
+        }
+        .background {
+            Color.clear.sheet(isPresented: Binding(
+                get: { portal.revokeCandidates != nil },
+                set: { presented in if !presented { portal.answerRevoke([]) } }
+            )) {
+                if let candidates = portal.revokeCandidates {
+                    RevokeCertificatesSheet(certificates: candidates) { portal.answerRevoke($0) }
+                }
+            }
         }
     }
 }
@@ -20,5 +48,7 @@ struct RootView: View {
         .environment(AppModel())
         .environment(AccountModel())
         .environment(PortalModel())
+        .environment(AppLibrary())
+        .environment(SignModel())
         .environment(LogStore.shared)
 }

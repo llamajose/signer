@@ -18,7 +18,7 @@ use crate::{CoreError, core};
 
 /// Name Apple shows for certificates this app creates. Matching on it lets
 /// the app reuse its own certificate instead of making a new one each time.
-const MACHINE_NAME: &str = "Signer";
+pub(crate) const MACHINE_NAME: &str = "Signer";
 
 /// Wildcard App ID used for exports; its profile covers any bundle ID.
 const WILDCARD_IDENTIFIER: &str = "*";
@@ -76,7 +76,7 @@ pub struct SigningExport {
 
 // ---------- helpers ----------
 
-fn unix(time: SystemTime) -> i64 {
+pub(crate) fn unix(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -98,6 +98,26 @@ fn to_portal(cert: &DevelopmentCertificate) -> PortalCertificate {
     }
 }
 
+/// Adapts the Swift revoke prompt to isideload's max-certs callback.
+pub(crate) fn cert_prompt(
+    handler: Arc<dyn CertificateLimitHandler>,
+) -> impl isideload::util::callbacks::MaxCertsCallback {
+    move |certs: Vec<DevelopmentCertificate>| {
+        let handler = handler.clone();
+        async move {
+            let offered = certs.iter().map(to_portal).collect::<Vec<_>>();
+            let chosen = handler.choose_certificates_to_revoke(offered).await;
+            if chosen.is_empty() {
+                tracing::info!("Certificate revocation cancelled");
+                Ok::<_, rootcause::Report>(None)
+            } else {
+                tracing::warn!("Revoking {} certificate(s): {}", chosen.len(), chosen.join(", "));
+                Ok(Some(chosen))
+            }
+        }
+    }
+}
+
 /// Gets this app's certificate (reusing the stored private key and a matching
 /// certificate on the team), creating one if needed. When Apple's limit is
 /// hit, `handler` decides what to revoke.
@@ -111,20 +131,7 @@ async fn retrieve_identity(
     let team = session.team(team_id)?;
     let email = session.info.email.clone();
 
-    let prompt = move |certs: Vec<DevelopmentCertificate>| {
-        let handler = handler.clone();
-        async move {
-            let offered = certs.iter().map(to_portal).collect::<Vec<_>>();
-            let chosen = handler.choose_certificates_to_revoke(offered).await;
-            if chosen.is_empty() {
-                tracing::info!("Certificate revocation cancelled");
-                Ok::<_, rootcause::Report>(None)
-            } else {
-                tracing::warn!("Revoking {} certificate(s): {}", chosen.len(), chosen.join(", "));
-                Ok(Some(chosen))
-            }
-        }
-    };
+    let prompt = cert_prompt(handler);
 
     CertificateIdentity::retrieve(
         MACHINE_NAME,
@@ -138,7 +145,7 @@ async fn retrieve_identity(
     .map_err(CoreError::auth)
 }
 
-fn spawn<F, T>(future: F) -> Result<tokio::task::JoinHandle<Result<T, CoreError>>, CoreError>
+pub(crate) fn spawn<F, T>(future: F) -> Result<tokio::task::JoinHandle<Result<T, CoreError>>, CoreError>
 where
     F: Future<Output = Result<T, CoreError>> + Send + 'static,
     T: Send + 'static,
@@ -146,7 +153,7 @@ where
     Ok(core()?.runtime.spawn(future))
 }
 
-async fn join<T>(handle: tokio::task::JoinHandle<Result<T, CoreError>>) -> Result<T, CoreError> {
+pub(crate) async fn join<T>(handle: tokio::task::JoinHandle<Result<T, CoreError>>) -> Result<T, CoreError> {
     handle.await.map_err(|e| CoreError::internal(format!("task failed: {e}")))?
 }
 

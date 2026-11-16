@@ -1,0 +1,89 @@
+import Foundation
+import Observation
+
+/// A signed app kept by Signer. Files live in Application Support/core/apps/<id>/
+/// (see core/src/signing.rs for the layout); only names are stored here so
+/// paths survive the app container moving on updates.
+struct LibraryApp: Codable, Identifiable, Hashable {
+    struct Options: Codable, Hashable {
+        var customBundleId: String?
+        var customName: String?
+        var removeExtensions: Bool
+        var increasedMemoryLimit: Bool
+    }
+
+    let id: String
+    var name: String
+    var originalBundleId: String
+    var bundleId: String
+    var version: String?
+    var appDirName: String
+    var expiresAt: Date
+    var hasIcon: Bool
+    var signedAt: Date
+    var options: Options
+    var installed: Bool = false
+
+    var daysLeft: Int {
+        Int((expiresAt.timeIntervalSinceNow / 86_400).rounded(.up))
+    }
+}
+
+@MainActor
+@Observable
+final class AppLibrary {
+    private(set) var apps: [LibraryApp] = []
+
+    init() {
+        load()
+    }
+
+    static var coreDirectory: URL {
+        (try? FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?
+            .appendingPathComponent("core", isDirectory: true)
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+    }
+
+    func folder(for app: LibraryApp) -> URL {
+        Self.coreDirectory.appendingPathComponent("apps/\(app.id)", isDirectory: true)
+    }
+
+    func iconURL(for app: LibraryApp) -> URL? {
+        app.hasIcon ? folder(for: app).appendingPathComponent("icon.png") : nil
+    }
+
+    func signedIPAURL(for app: LibraryApp) -> URL {
+        folder(for: app).appendingPathComponent("signed.ipa")
+    }
+
+    func add(_ app: LibraryApp) {
+        apps.removeAll { $0.id == app.id }
+        apps.insert(app, at: 0)
+        save()
+    }
+
+    func remove(_ app: LibraryApp) {
+        try? FileManager.default.removeItem(at: folder(for: app))
+        apps.removeAll { $0.id == app.id }
+        save()
+    }
+
+    // MARK: Persistence
+
+    private static var manifestURL: URL {
+        coreDirectory.deletingLastPathComponent().appendingPathComponent("library.json")
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: Self.manifestURL),
+              let decoded = try? JSONDecoder().decode([LibraryApp].self, from: data) else { return }
+        // Drop entries whose files are gone.
+        apps = decoded.filter { FileManager.default.fileExists(atPath: folder(for: $0).path) }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(apps) else { return }
+        try? data.write(to: Self.manifestURL, options: .atomic)
+    }
+}
