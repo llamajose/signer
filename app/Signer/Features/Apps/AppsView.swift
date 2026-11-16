@@ -198,7 +198,11 @@ private struct SummaryCard: View {
                     Notifier.requestPermission()
                     Task { _ = await refresher.refreshAll(withinDays: nil) }
                 } label: {
-                    Label("Refresh All", systemImage: "arrow.clockwise")
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise").fontWeight(.semibold)
+                        Text("Refresh All")
+                    }
+                    .foregroundStyle(.white)
                 }
                 .prominentGlassButton()
             }
@@ -263,10 +267,12 @@ private struct AppRow: View {
                     HStack(spacing: 6) {
                         DaysLeftPill(days: app.daysLeft)
                         if app.installed {
-                            Label("Installed", systemImage: "checkmark.circle.fill")
-                                .labelStyle(.titleAndIcon)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark.circle.fill")
+                                Text("Installed")
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         } else {
                             Text("Not installed").font(.caption2).foregroundStyle(.orange)
                         }
