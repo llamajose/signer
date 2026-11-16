@@ -5,6 +5,7 @@ struct AppsView: View {
     @Environment(AppModel.self) private var model
     @Environment(PortalModel.self) private var portal
     @Environment(InstallModel.self) private var installer
+    @Environment(RefreshModel.self) private var refresher
 
     var body: some View {
         NavigationStack {
@@ -30,13 +31,20 @@ struct AppsView: View {
                                         install(app)
                                     }
                                     .tint(.blue)
-                                    .disabled(installer.isInstalling(app))
+                                    .disabled(busy(app))
+                                }
+                                .swipeActions(edge: .leading) {
+                                    Button("Refresh", systemImage: "arrow.clockwise") { refresh(app) }
+                                        .tint(.green)
+                                        .disabled(busy(app))
                                 }
                                 .contextMenu {
+                                    Button("Refresh", systemImage: "arrow.clockwise") { refresh(app) }
+                                        .disabled(busy(app))
                                     Button(app.installed ? "Reinstall" : "Install", systemImage: "arrow.down.app") {
                                         install(app)
                                     }
-                                    .disabled(installer.isInstalling(app))
+                                    .disabled(busy(app))
                                     ShareLink(item: library.signedIPAURL(for: app)) {
                                         Label("Share Signed IPA", systemImage: "square.and.arrow.up")
                                     }
@@ -49,6 +57,32 @@ struct AppsView: View {
                 }
             }
             .navigationTitle("Apps")
+            .toolbar {
+                if !library.apps.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        if refresher.isRefreshingAll {
+                            ProgressView()
+                        } else {
+                            Button("Refresh All", systemImage: "arrow.clockwise") {
+                                Notifier.requestPermission()
+                                Task { _ = await refresher.refreshAll(withinDays: nil) }
+                            }
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let summary = refresher.lastSummary, !refresher.isRefreshingAll {
+                    Text(summary)
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal)
+                        .padding(.bottom, 4)
+                        .onTapGesture { refresher.dismissSummary() }
+                }
+            }
             .safeAreaInset(edge: .top) {
                 if !library.apps.isEmpty && portal.hasPairingFile && !portal.vpnConnected {
                     Label("LocalDevVPN isn't connected. Connect it to install apps.", systemImage: "network.slash")
@@ -66,12 +100,27 @@ struct AppsView: View {
     private func install(_ app: LibraryApp) {
         Task { await installer.install(app, library: library, portal: portal) }
     }
+
+    private func refresh(_ app: LibraryApp) {
+        Task { await refresher.refresh(app) }
+    }
+
+    private func busy(_ app: LibraryApp) -> Bool {
+        installer.isInstalling(app) || refresher.isRefreshing(app)
+    }
 }
 
 private struct AppRow: View {
     @Environment(AppLibrary.self) private var library
     @Environment(InstallModel.self) private var installer
+    @Environment(RefreshModel.self) private var refresher
     let app: LibraryApp
+
+    private var activity: (Float, String)? {
+        if let p = refresher.progress[app.id] { return (p.fraction, "Refreshing: " + p.stage) }
+        if let p = installer.progress[app.id] { return (p.fraction, p.stage) }
+        return nil
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -79,9 +128,9 @@ private struct AppRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(app.name).font(.headline)
                 Text(app.bundleId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                if let progress = installer.progress[app.id] {
-                    ProgressView(value: Double(progress.fraction)) {
-                        Text(progress.stage + "…").font(.caption2).foregroundStyle(.secondary)
+                if let (fraction, stage) = activity {
+                    ProgressView(value: Double(fraction)) {
+                        Text(stage + "…").font(.caption2).foregroundStyle(.secondary)
                     }
                 } else {
                     HStack(spacing: 6) {
@@ -90,7 +139,7 @@ private struct AppRow: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    if let error = installer.errors[app.id] {
+                    if let error = refresher.errors[app.id] ?? installer.errors[app.id] {
                         Text(error).font(.caption2).foregroundStyle(.red).lineLimit(3)
                     }
                 }

@@ -41,14 +41,14 @@ final class AccountModel {
 
     // MARK: Sign in / out
 
-    func login(email: String, password: String) async {
+    func login(email: String, password: String, interactive: Bool = true) async {
         guard !isSigningIn else { return }
         state = .signingIn
         lastError = nil
         do {
             let info = try await Signer.signIn(
                 email: email, password: password,
-                anisetteUrl: anisetteURL, handler: TwoFactorBridge(model: self))
+                anisetteUrl: anisetteURL, handler: TwoFactorBridge(model: self, interactive: interactive))
             credentials.set(key: "email", value: info.email)
             credentials.set(key: "password", value: password)
             state = .signedIn(info)
@@ -66,11 +66,18 @@ final class AccountModel {
 
     /// Signs back in with saved credentials. Normally no 2FA is needed because
     /// anisette state is reused; if Apple asks anyway, the sheet appears.
-    func restoreSession() async {
+    func restoreSession(interactive: Bool = true) async {
         guard case .signedOut = state,
               let email = credentials.get(key: "email"),
               let password = credentials.get(key: "password") else { return }
-        await login(email: email, password: password)
+        await login(email: email, password: password, interactive: interactive)
+    }
+
+    /// Waits for an in-flight sign-in (e.g. the one started at launch).
+    func waitUntilSettled() async {
+        while isSigningIn {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     func logout() async {
@@ -106,12 +113,16 @@ final class AccountModel {
 /// Called by Rust (off the main thread) when Apple wants a 2FA code.
 private final class TwoFactorBridge: TwoFactorHandler, @unchecked Sendable {
     private let model: AccountModel
+    private let interactive: Bool
 
-    init(model: AccountModel) {
+    init(model: AccountModel, interactive: Bool) {
         self.model = model
+        self.interactive = interactive
     }
 
     func requestCode(prompt: TwoFactorPrompt) async -> TwoFactorAction {
-        await model.presentPrompt(prompt)
+        // Background refresh can't show the 2FA sheet; give up instead of hanging.
+        guard interactive else { return .cancel }
+        return await model.presentPrompt(prompt)
     }
 }

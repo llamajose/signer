@@ -100,6 +100,8 @@ struct AccountView: View {
                     }
                 }
 
+                AutoRefreshSection()
+
                 Section("About") {
                     switch model.coreState {
                     case .starting:
@@ -186,6 +188,26 @@ private struct CertificateRow: View {
         }
         .tint(.primary)
         .disabled(teamId == nil || portal.isWorking)
+    }
+}
+
+private struct AutoRefreshSection: View {
+    @State private var background = BackgroundRefresh.isEnabled
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $background) {
+                Label("Background refresh", systemImage: "clock.arrow.circlepath")
+            }
+            .onChange(of: background) { _, on in
+                BackgroundRefresh.isEnabled = on
+                if on { Notifier.requestPermission() }
+            }
+        } header: {
+            Text("Auto-Refresh")
+        } footer: {
+            Text("iOS runs background refresh when it decides to (often overnight while charging), refreshing apps that expire within 3 days. For a dependable schedule, add Signer's **Refresh Apps** action to a daily Shortcuts automation (Shortcuts > Automation > Time of Day). Either way LocalDevVPN has to be connected, and if Apple asks for 2FA you'll need to open Signer.")
+        }
     }
 }
 

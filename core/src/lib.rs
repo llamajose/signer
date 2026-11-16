@@ -37,7 +37,7 @@ pub use portal::{
     register_device,
 };
 pub use signing::{
-    IconImage, IpaInfo, PlistEdit, PlistValue, SignOptions, SignProgress, SignedApp, inspect_ipa, sign_ipa,
+    IconImage, IpaInfo, PlistEdit, PlistValue, SignOptions, SignProgress, SignedApp, inspect_ipa, refresh_app, sign_ipa,
 };
 pub use storage::SecureStore;
 

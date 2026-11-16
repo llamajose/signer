@@ -2,36 +2,36 @@ import SwiftUI
 
 @main
 struct SignerApp: App {
-    @State private var model = AppModel()
-    @State private var account = AccountModel()
-    @State private var portal = PortalModel()
-    @State private var library = AppLibrary()
-    @State private var signer = SignModel()
-    @State private var devPortal = DevPortalModel()
-    @State private var installer = InstallModel()
+    private let services = AppServices.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        BackgroundRefresh.register()
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(model)
-                .environment(account)
-                .environment(portal)
-                .environment(library)
-                .environment(signer)
-                .environment(devPortal)
-                .environment(installer)
+                .environment(services.model)
+                .environment(services.account)
+                .environment(services.portal)
+                .environment(services.library)
+                .environment(services.signer)
+                .environment(services.devPortal)
+                .environment(services.installer)
+                .environment(services.refresher)
                 .environment(LogStore.shared)
                 .onOpenURL { url in
                     // "Open in Signer" / share sheet with an .ipa
                     guard url.pathExtension.lowercased() == "ipa" else { return }
-                    model.selectedTab = .import
-                    Task { await signer.load(url) }
+                    services.model.selectedTab = .import
+                    Task { await services.signer.load(url) }
                 }
                 .task {
-                    model.startCore()
-                    if model.isCoreReady {
-                        await account.restoreSession()
-                    }
+                    _ = await services.ensureSignedIn(interactive: true)
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { BackgroundRefresh.schedule() }
                 }
         }
     }

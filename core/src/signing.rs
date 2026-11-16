@@ -653,6 +653,84 @@ pub async fn sign_ipa(
     .await
 }
 
+/// Re-signs an app Signer signed before, from its kept `original.ipa`, with
+/// the same options. Tweaks and the custom icon come from the app's folder
+/// (`options.tweak_paths` / `icon_images` are ignored). Signs into a fresh
+/// folder and swaps it in only on success, so a failed refresh keeps the app.
+#[uniffi::export]
+pub async fn refresh_app(
+    id: String,
+    team_id: String,
+    options: SignOptions,
+    progress: Arc<dyn SignProgress>,
+    cert_handler: Arc<dyn CertificateLimitHandler>,
+) -> Result<SignedApp, CoreError> {
+    join(spawn(async move {
+        let apps = core()?.storage_dir.join("apps");
+        let app_root = apps.join(&id);
+        let original = app_root.join("original.ipa");
+        if !original.is_file() {
+            return Err(CoreError::internal("The original IPA for this app is missing. Import it again."));
+        }
+        let mut options = options;
+        options.tweak_paths = kept_tweaks(&app_root);
+        options.icon_images = kept_icons(&app_root);
+
+        let staging = apps.join(format!("{id}.refresh"));
+        let _ = fs::remove_dir_all(&staging);
+        let result = sign_inner(
+            &staging,
+            &id,
+            &original.display().to_string(),
+            &team_id,
+            &options,
+            progress,
+            cert_handler,
+        )
+        .await;
+        match result {
+            Ok(app) => {
+                let old = apps.join(format!("{id}.old"));
+                let _ = fs::remove_dir_all(&old);
+                fs::rename(&app_root, &old).map_err(CoreError::internal)?;
+                if let Err(e) = fs::rename(&staging, &app_root) {
+                    let _ = fs::rename(&old, &app_root); // put the previous version back
+                    return Err(CoreError::internal(format!("Couldn't replace the old copy: {e}")));
+                }
+                let _ = fs::remove_dir_all(&old);
+                tracing::info!("Refreshed {}", app.name);
+                Ok(app)
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&staging);
+                Err(e)
+            }
+        }
+    })?)
+    .await
+}
+
+fn kept_tweaks(app_root: &Path) -> Vec<String> {
+    let mut paths: Vec<String> = fs::read_dir(app_root.join("tweaks"))
+        .into_iter()
+        .flat_map(|d| d.flatten())
+        .map(|e| e.path().display().to_string())
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn kept_icons(app_root: &Path) -> Vec<IconImage> {
+    fs::read_dir(app_root.join("custom-icons"))
+        .into_iter()
+        .flat_map(|d| d.flatten())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            fs::read(e.path()).ok().map(|png| IconImage { file_name: name, png })
+        })
+        .collect()
+}
+
 async fn sign_inner(
     app_root: &Path,
     id: &str,
@@ -815,6 +893,24 @@ mod tests {
         wrapped.extend_from_slice(xml);
         wrapped.extend_from_slice(b"trailing-signature-bytes");
         assert_eq!(profile_expiry(&wrapped), Some(1798761600));
+    }
+
+    #[test]
+    fn kept_files_are_found() {
+        let root = std::env::temp_dir().join("signer-kept-test");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("tweaks/Thing.framework")).unwrap();
+        fs::write(root.join("tweaks/a.deb"), b"x").unwrap();
+        fs::create_dir_all(root.join("custom-icons")).unwrap();
+        fs::write(root.join("custom-icons/SignerIcon60x60@3x.png"), b"png").unwrap();
+        let tweaks = kept_tweaks(&root);
+        assert_eq!(tweaks.len(), 2);
+        assert!(tweaks[0].ends_with("Thing.framework") && tweaks[1].ends_with("a.deb"));
+        let icons = kept_icons(&root);
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].file_name, "SignerIcon60x60@3x.png");
+        assert!(kept_tweaks(&root.join("missing")).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -65,6 +65,20 @@ final class AppLibrary {
         save()
     }
 
+    /// Applies a re-sign's results; the installed copy is stale until reinstalled.
+    func refreshed(_ id: String, with signed: SignedApp) {
+        guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+        apps[index].name = signed.name
+        apps[index].bundleId = signed.bundleId
+        apps[index].version = signed.version
+        apps[index].appDirName = signed.appDirName
+        apps[index].expiresAt = Date(timeIntervalSince1970: TimeInterval(signed.expiresAt))
+        apps[index].hasIcon = signed.hasIcon
+        apps[index].signedAt = .now
+        apps[index].installed = false
+        save()
+    }
+
     func markInstalled(_ id: String) {
         guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
         apps[index].installed = true

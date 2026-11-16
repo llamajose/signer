@@ -93,7 +93,7 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Step 5: install on device over LocalDevVPN: lockdown pairing files (10.7.0.1:62078 loopback) and RemotePairing/JIT files (10.7.0.1:49152 → TLS-PSK tunnel → RSD), iloader combined files try lockdown first; device registered before signing; Sign & Install; VPN status + Test Connection
 - [x] Customize before signing: custom icon (all sizes generated), name, bundle ID, version/build, Files access, allow all devices, minimum iOS, 120 Hz, Game Mode, increased memory, extended virtual addressing, raw Info.plist editor
 - [x] Tweak injection: .dylib / .deb (rootless or rootful; gz/xz/lzma/zstd) / .framework / .zip, with CydiaSubstrate references redirected to the bundled ElleKit
-- [ ] Step 6: refresh
+- [x] Step 6: refresh: Refresh All / per-app refresh (re-sign from the kept original IPA with saved settings, tweaks and icon, then reinstall), "Refresh Apps" Shortcuts action, background refresh, notifications
 - [ ] Step 7: full UI
 
 Uses private Apple developer APIs via isideload. Use at your own risk.

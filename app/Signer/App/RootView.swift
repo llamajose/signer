@@ -44,13 +44,15 @@ struct RootView: View {
 }
 
 #Preview {
-    RootView()
-        .environment(AppModel())
-        .environment(AccountModel())
-        .environment(PortalModel())
-        .environment(AppLibrary())
-        .environment(SignModel())
-        .environment(DevPortalModel())
-        .environment(InstallModel())
+    let services = AppServices.shared
+    return RootView()
+        .environment(services.model)
+        .environment(services.account)
+        .environment(services.portal)
+        .environment(services.library)
+        .environment(services.signer)
+        .environment(services.devPortal)
+        .environment(services.installer)
+        .environment(services.refresher)
         .environment(LogStore.shared)
 }

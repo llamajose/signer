@@ -1,0 +1,34 @@
+import AppIntents
+
+/// Shortcuts action: re-sign and reinstall apps that expire soon.
+/// Pair it with a daily automation (and a "Connect VPN" step if needed).
+struct RefreshAppsIntent: AppIntent {
+    static var title: LocalizedStringResource = "Refresh Apps"
+    static var description = IntentDescription(
+        "Re-signs and reinstalls apps signed with Signer that expire soon. LocalDevVPN must be connected.")
+    static var openAppWhenRun = false
+
+    @Parameter(title: "Expiring within (days)", description: "Use 0 to refresh every app.", default: 3)
+    var withinDays: Int
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Refresh apps expiring within \(\.$withinDays) days")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let summary = await AppServices.shared.refresher.runUnattended(
+            withinDays: withinDays <= 0 ? nil : withinDays, notify: false)
+        return .result(value: summary.message, dialog: IntentDialog(stringLiteral: summary.message))
+    }
+}
+
+struct SignerShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: RefreshAppsIntent(),
+            phrases: ["Refresh apps in \(.applicationName)", "Refresh \(.applicationName) apps"],
+            shortTitle: "Refresh Apps",
+            systemImageName: "arrow.clockwise")
+    }
+}

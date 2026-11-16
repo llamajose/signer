@@ -135,7 +135,7 @@ final class PortalModel {
 
     func setUpCertificate(teamId: String) async {
         await run(.certificate) {
-            let info = try await ensureCertificate(teamId: teamId, handler: RevokeBridge(model: self))
+            let info = try await ensureCertificate(teamId: teamId, handler: certificateLimitHandler)
             self.store(info, teamId: teamId)
         }
     }
@@ -160,7 +160,7 @@ final class PortalModel {
                 deviceName: deviceName,
                 udid: udid,
                 p12Password: password,
-                handler: RevokeBridge(model: self))
+                handler: certificateLimitHandler)
             self.store(export.certificate, teamId: teamId)
             self.lastExport = export
         }
@@ -213,7 +213,9 @@ final class PortalModel {
     // MARK: Revoke handshake
 
     /// Handed to Rust for any call that may hit Apple's certificate limit.
-    var certificateLimitHandler: CertificateLimitHandler { RevokeBridge(model: self) }
+    var certificateLimitHandler: CertificateLimitHandler { RevokeBridge(model: self, interactive: true) }
+    /// For background refresh: never revokes, just fails at the limit.
+    var unattendedCertificateLimitHandler: CertificateLimitHandler { RevokeBridge(model: self, interactive: false) }
 
     fileprivate func askWhichToRevoke(_ certificates: [PortalCertificate]) async -> [String] {
         revokeContinuation?.resume(returning: [])
@@ -238,13 +240,16 @@ final class PortalModel {
 
 private final class RevokeBridge: CertificateLimitHandler, @unchecked Sendable {
     private let model: PortalModel
+    private let interactive: Bool
 
-    init(model: PortalModel) {
+    init(model: PortalModel, interactive: Bool) {
         self.model = model
+        self.interactive = interactive
     }
 
     func chooseCertificatesToRevoke(certificates: [PortalCertificate]) async -> [String] {
-        await model.askWhichToRevoke(certificates)
+        guard interactive else { return [] }
+        return await model.askWhichToRevoke(certificates)
     }
 }
 
