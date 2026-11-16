@@ -38,4 +38,5 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.llamajose.signer
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L8PS79M29L
         ENABLE_PREVIEWS: YES

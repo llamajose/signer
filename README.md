@@ -22,12 +22,20 @@ cd app && xcodegen             # generates Signer.xcodeproj
 open Signer.xcodeproj
 ```
 
-Re-run `build-core.sh` after any change under `core/`. `PROFILE=dev ./scripts/build-core.sh` builds faster for iteration.
+Re-run `build-core.sh` after any change under `core/`, and `xcodegen` after adding or removing Swift files. `PROFILE=dev ./scripts/build-core.sh` builds faster for iteration.
+
+## Testing the sign-in path from the Mac
+
+```sh
+cargo run -p signer-core --example signin_smoke -- someone@example.com wrongpassword
+```
+
+Runs the same Rust sign-in code the app uses (anisette provisioning + Apple's SRP handshake) with an in-memory store. A fake account should end with `Auth error -20970`.
 
 ## Status
 
 - [x] Step 1: project skeleton, Rust core loads in the app, logs flow Rust → Logs tab
-- [ ] Step 2: Apple ID login (SRP + anisette + 2FA)
+- [x] Step 2: Apple ID login (SRP + anisette + 2FA), Keychain-backed storage, auto sign-in on launch
 - [ ] Step 3: dev portal (cert, App IDs, profiles)
 - [ ] Step 4: signing
 - [ ] Step 5: install over LocalDevVPN with a pairing file

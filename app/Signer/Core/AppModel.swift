@@ -13,12 +13,19 @@ final class AppModel {
 
     private(set) var coreState: CoreState = .starting
 
+    var isCoreReady: Bool {
+        if case .ready = coreState { true } else { false }
+    }
+
     /// Starts the Rust core once. Safe to call more than once.
     func startCore() {
         guard coreState == .starting else { return }
         do {
             let dir = try Self.storageDirectory()
-            try initCore(storageDir: dir.path, logSink: RustLogBridge())
+            try initCore(
+                storageDir: dir.path,
+                logSink: RustLogBridge(),
+                secureStore: KeychainStore(service: "com.llamajose.signer.core"))
             coreState = .ready(version: coreVersion())
         } catch CoreError.AlreadyInitialized {
             coreState = .ready(version: coreVersion())

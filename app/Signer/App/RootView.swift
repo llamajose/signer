@@ -18,5 +18,6 @@ struct RootView: View {
 #Preview {
     RootView()
         .environment(AppModel())
+        .environment(AccountModel())
         .environment(LogStore.shared)
 }
