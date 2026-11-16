@@ -50,5 +50,6 @@ struct RootView: View {
         .environment(PortalModel())
         .environment(AppLibrary())
         .environment(SignModel())
+        .environment(DevPortalModel())
         .environment(LogStore.shared)
 }

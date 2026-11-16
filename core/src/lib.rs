@@ -11,6 +11,7 @@ use tokio::runtime::Runtime;
 use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, Layer};
 
 mod auth;
+mod devportal;
 mod logging;
 mod portal;
 mod signing;
@@ -19,6 +20,11 @@ mod storage;
 pub use auth::{
     AccountInfo, TeamInfo, TrustedPhone, TwoFactorAction, TwoFactorHandler, TwoFactorMethod,
     TwoFactorPrompt, current_account, default_anisette_url, sign_in, sign_out,
+};
+pub use devportal::{
+    PortalAppGroup, PortalAppId, PortalCertificateDetail, PortalDevice, PortalFeature, PortalProfile,
+    PortalSnapshot, fetch_portal, portal_add_app_id, portal_add_device, portal_delete_app_id,
+    portal_download_profile, portal_revoke_certificate,
 };
 pub use logging::{LogLevel, LogSink};
 pub use portal::{

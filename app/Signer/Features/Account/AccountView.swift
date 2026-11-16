@@ -55,6 +55,12 @@ struct AccountView: View {
                         }
                     }
                     NavigationLink {
+                        DevPortalView()
+                    } label: {
+                        Label("Developer Portal", systemImage: "list.bullet.rectangle.portrait")
+                    }
+                    .disabled(account.account == nil)
+                    NavigationLink {
                         ExportSigningView()
                     } label: {
                         Label("Export p12 + Profile", systemImage: "archivebox")
@@ -218,6 +224,7 @@ private struct SignInSection: View {
 private struct SignedInSection: View {
     @Environment(AccountModel.self) private var account
     @Environment(PortalModel.self) private var portal
+    @Environment(DevPortalModel.self) private var devPortal
     let info: AccountInfo
 
     private var displayName: String {
@@ -259,6 +266,7 @@ private struct SignedInSection: View {
                 Task {
                     await account.logout()
                     portal.signedOut()
+                    devPortal.signedOut()
                 }
             }
         }

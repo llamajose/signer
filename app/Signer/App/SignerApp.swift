@@ -7,6 +7,7 @@ struct SignerApp: App {
     @State private var portal = PortalModel()
     @State private var library = AppLibrary()
     @State private var signer = SignModel()
+    @State private var devPortal = DevPortalModel()
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,7 @@ struct SignerApp: App {
                 .environment(portal)
                 .environment(library)
                 .environment(signer)
+                .environment(devPortal)
                 .environment(LogStore.shared)
                 .onOpenURL { url in
                     // "Open in Signer" / share sheet with an .ipa

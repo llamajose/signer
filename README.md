@@ -73,6 +73,7 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Step 2: Apple ID login (SRP + anisette + 2FA), Keychain-backed storage, auto sign-in on launch
 - [x] Step 3: dev portal: certificate (stored key, reuse, revoke prompt), device registration from a pairing file, App ID usage, p12 + wildcard mobileprovision zip export (paid accounts)
 - [x] Step 4: signing on device: IPA inspect (name, icon, extensions), custom bundle ID/name (extension IDs rewritten), remove extensions, increased memory limit, App IDs + app groups + profiles via isideload, signed IPA kept and shareable, "Open in Signer" for .ipa files
+- [x] Developer Portal browser: App IDs (copy, capabilities, add, delete), certificates (copy, revoke), provisioning profiles (share .mobileprovision), devices (copy UDID, register), app groups, team quota
 - [ ] Step 5: install over LocalDevVPN with a pairing file
 - [ ] Step 6: refresh
 - [ ] Step 7: full UI
