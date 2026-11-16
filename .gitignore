@@ -1,0 +1,9 @@
+/target
+/build
+/app/Frameworks
+/app/Signer/Generated
+/app/*.xcodeproj
+/app/build
+.DS_Store
+xcuserdata/
+DerivedData/

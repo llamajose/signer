@@ -1,0 +1,45 @@
+import Foundation
+import Observation
+
+/// App-wide state. Owns the lifecycle of the Rust core.
+@MainActor
+@Observable
+final class AppModel {
+    enum CoreState: Equatable {
+        case starting
+        case ready(version: String)
+        case failed(message: String)
+    }
+
+    private(set) var coreState: CoreState = .starting
+
+    /// Starts the Rust core once. Safe to call more than once.
+    func startCore() {
+        guard coreState == .starting else { return }
+        do {
+            let dir = try Self.storageDirectory()
+            try initCore(storageDir: dir.path, logSink: RustLogBridge())
+            coreState = .ready(version: coreVersion())
+        } catch CoreError.AlreadyInitialized {
+            coreState = .ready(version: coreVersion())
+        } catch {
+            let message = String(describing: error)
+            coreState = .failed(message: message)
+            LogStore.shared.append(level: .error, target: "app", message: "Core failed to start: \(message)")
+        }
+    }
+
+    /// Application Support/core — holds anisette state, certs and profiles.
+    /// Excluded from iCloud backup so secrets never leave the device.
+    private static func storageDirectory() throws -> URL {
+        let base = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true)
+        var dir = base.appendingPathComponent("core", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        return dir
+    }
+}
