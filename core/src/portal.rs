@@ -167,23 +167,51 @@ pub async fn ensure_certificate(
     .await
 }
 
-/// Reads the UDID out of a pairing file (from iloader, idevice_pair, etc).
+/// Reads the UDID out of a lockdown pairing file (iloader, idevice_pair,
+/// jitterbugpair). iloader's iOS 17.4+ files also carry RemotePairing keys;
+/// those are fine. RemotePairing-only files (StikDebug/Madeira JIT) have no
+/// UDID and can't be used for installs, so they get a specific error.
 #[uniffi::export]
 pub fn read_pairing_file(data: Vec<u8>) -> Result<PairingInfo, CoreError> {
-    let value = plist::Value::from_reader(std::io::Cursor::new(data))
-        .map_err(|e| CoreError::internal(format!("Not a valid pairing file: {e}")))?;
+    let value = plist::Value::from_reader(std::io::Cursor::new(data)).map_err(|_| {
+        CoreError::internal("That file isn't a pairing file (it isn't a property list).")
+    })?;
     let dict = value
         .as_dictionary()
-        .ok_or_else(|| CoreError::internal("Not a valid pairing file: expected a dictionary"))?;
-    for key in ["HostID", "DeviceCertificate"] {
-        if !dict.contains_key(key) {
-            return Err(CoreError::internal(format!("Not a valid pairing file: missing {key}")));
+        .ok_or_else(|| CoreError::internal("That file isn't a pairing file."))?;
+
+    let has = |key: &str| dict.contains_key(key);
+    let is_lockdown = has("HostID") && has("DeviceCertificate");
+    let is_remote_pairing = has("public_key") && has("private_key") && has("identifier");
+
+    if !is_lockdown {
+        if is_remote_pairing {
+            return Err(CoreError::internal(
+                "This is a RemotePairing (RPPairing) file, the kind StikDebug and Madeira use for JIT. \
+                 Signer needs the lockdown pairing file from iloader (select your device, then export the pairing file) \
+                 or idevice_pair.",
+            ));
         }
+        let mut keys: Vec<&str> = dict.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        keys.truncate(12);
+        return Err(CoreError::internal(format!(
+            "That file isn't a lockdown pairing file. Keys found: {}",
+            if keys.is_empty() { "none".to_string() } else { keys.join(", ") }
+        )));
     }
+
     let udid = dict
         .get("UDID")
         .and_then(|v| v.as_string())
-        .ok_or_else(|| CoreError::internal("Pairing file has no UDID. Regenerate it with iloader."))?;
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| {
+            CoreError::internal("This pairing file has no UDID. Export it again with iloader, which adds it.")
+        })?;
+    tracing::info!(
+        "Pairing file OK (lockdown{})",
+        if is_remote_pairing { " + RemotePairing" } else { "" }
+    );
     Ok(PairingInfo { udid: udid.to_string() })
 }
 
@@ -362,9 +390,34 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_pairing_plist() {
-        let data = plist_bytes(&[("UDID", "x".into())]);
-        assert!(read_pairing_file(data).is_err());
+    fn reads_udid_from_combined_iloader_file() {
+        let data = plist_bytes(&[
+            ("HostID", "ABC".into()),
+            ("DeviceCertificate", plist::Value::Data(vec![1, 2, 3])),
+            ("UDID", "00008000-000A1B2C3D4E5F60".into()),
+            ("public_key", plist::Value::Data(vec![0; 32])),
+            ("private_key", plist::Value::Data(vec![0; 32])),
+            ("identifier", "iloader-abc123".into()),
+        ]);
+        assert_eq!(read_pairing_file(data).unwrap().udid, "00008000-000A1B2C3D4E5F60");
+    }
+
+    #[test]
+    fn explains_remote_pairing_only_file() {
+        let data = plist_bytes(&[
+            ("public_key", plist::Value::Data(vec![0; 32])),
+            ("private_key", plist::Value::Data(vec![0; 32])),
+            ("identifier", "madeira".into()),
+        ]);
+        let err = read_pairing_file(data).unwrap_err().to_string();
+        assert!(err.contains("RemotePairing"), "{err}");
+    }
+
+    #[test]
+    fn lists_keys_for_unknown_plist() {
+        let data = plist_bytes(&[("UDID", "x".into()), ("Foo", "y".into())]);
+        let err = read_pairing_file(data).unwrap_err().to_string();
+        assert!(err.contains("Foo") && err.contains("UDID"), "{err}");
         assert!(read_pairing_file(b"not a plist".to_vec()).is_err());
     }
 
