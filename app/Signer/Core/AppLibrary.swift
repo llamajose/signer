@@ -22,6 +22,8 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     var hasIcon: Bool
     var signedAt: Date
     var options: Options
+    /// Full customization for refreshing; nil for apps signed before it existed.
+    var customization: Customization?
     var installed: Bool = false
 
     var daysLeft: Int {

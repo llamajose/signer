@@ -40,7 +40,7 @@ final class SignModel {
 
     func sign(
         info: IpaInfo, file: URL, teamId: String, options: SignOptions,
-        portal: PortalModel, library: AppLibrary
+        customization: Customization, portal: PortalModel, library: AppLibrary
     ) async {
         guard !isBusy else { return }
         state = .signing(info, fraction: 0, stage: "Preparing")
@@ -64,8 +64,13 @@ final class SignModel {
                     customBundleId: options.customBundleId,
                     customName: options.customName,
                     removeExtensions: options.removeExtensions,
-                    increasedMemoryLimit: options.increasedMemoryLimit))
+                    increasedMemoryLimit: options.increasedMemoryLimit),
+                customization: customization)
             library.add(app)
+            // Tweaks were copied next to the app; drop the inbox copies.
+            for tweak in customization.tweaks {
+                try? FileManager.default.removeItem(at: URL(fileURLWithPath: tweak.path).deletingLastPathComponent())
+            }
             try? FileManager.default.removeItem(at: file)
             state = .done(app)
         } catch {

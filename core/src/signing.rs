@@ -41,6 +41,30 @@ pub struct IpaInfo {
     pub icon_png: Option<Vec<u8>>,
 }
 
+/// One generated icon PNG, e.g. "SignerIcon60x60@3x.png" or
+/// "SignerIcon76x76@2x~ipad.png".
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct IconImage {
+    pub file_name: String,
+    pub png: Vec<u8>,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum PlistValue {
+    Text { value: String },
+    Boolean { value: bool },
+    Integer { value: i64 },
+    Real { value: f64 },
+    Remove,
+}
+
+/// A raw change to the main app's Info.plist (top-level key).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PlistEdit {
+    pub key: String,
+    pub value: PlistValue,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SignOptions {
     pub custom_bundle_id: Option<String>,
@@ -52,6 +76,48 @@ pub struct SignOptions {
     /// includes it. None when the UDID isn't known yet.
     pub device_udid: Option<String>,
     pub device_name: Option<String>,
+    pub custom_version: Option<String>,
+    pub custom_build: Option<String>,
+    /// Replaces the app icon when not empty.
+    pub icon_images: Vec<IconImage>,
+    /// Shows the app's Documents folder in Files.
+    pub file_sharing: bool,
+    /// Removes device-family / model / capability restrictions.
+    pub allow_all_devices: bool,
+    pub minimum_os: Option<String>,
+    /// 120 Hz on ProMotion iPhones.
+    pub promotion: bool,
+    pub game_mode: bool,
+    /// Needs a paid team; adds the capability to the App ID.
+    pub extended_virtual_addressing: bool,
+    pub plist_edits: Vec<PlistEdit>,
+    /// .dylib / .deb / .zip files or .framework folders to inject.
+    pub tweak_paths: Vec<String>,
+}
+
+impl SignOptions {
+    #[cfg(test)]
+    pub(crate) fn plain() -> Self {
+        SignOptions {
+            custom_bundle_id: None,
+            custom_name: None,
+            remove_extensions: false,
+            increased_memory_limit: false,
+            device_udid: None,
+            device_name: None,
+            custom_version: None,
+            custom_build: None,
+            icon_images: Vec::new(),
+            file_sharing: false,
+            allow_all_devices: false,
+            minimum_os: None,
+            promotion: false,
+            game_mode: false,
+            extended_virtual_addressing: false,
+            plist_edits: Vec::new(),
+            tweak_paths: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -274,7 +340,221 @@ fn apply_options(app_dir: &Path, options: &SignOptions) -> Result<(), CoreError>
         tracing::info!("Bundle ID changed from {old_id} to {new_id}");
     }
 
+    apply_info_changes(app_dir, &mut info, options)?;
     write_plist(&info_path, &info)
+}
+
+/// "15.0" < "16" < "16.1" (missing parts count as 0).
+fn version_less(a: &str, b: &str) -> bool {
+    let parse = |v: &str| v.split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    let (mut x, mut y) = (parse(a), parse(b));
+    let n = x.len().max(y.len());
+    x.resize(n, 0);
+    y.resize(n, 0);
+    x < y
+}
+
+fn icon_base(file_name: &str) -> String {
+    let stem = file_name.trim_end_matches(".png");
+    let stem = stem.split('@').next().unwrap_or(stem);
+    stem.trim_end_matches("~ipad").to_string()
+}
+
+fn apply_icons(app_dir: &Path, info: &mut Dictionary, icons: &[IconImage]) -> Result<(), CoreError> {
+    let mut iphone: Vec<String> = Vec::new();
+    let mut ipad: Vec<String> = Vec::new();
+    for icon in icons {
+        let name = Path::new(&icon.file_name)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".png"))
+            .ok_or_else(|| CoreError::internal(format!("Bad icon file name {}", icon.file_name)))?;
+        fs::write(app_dir.join(&name), &icon.png).map_err(CoreError::internal)?;
+        let base = icon_base(&name);
+        if !name.contains("~ipad") && !iphone.contains(&base) {
+            iphone.push(base.clone());
+        }
+        if !ipad.contains(&base) {
+            ipad.push(base);
+        }
+    }
+    let files = |bases: &[String]| Value::Array(bases.iter().cloned().map(Value::String).collect());
+    // Without CFBundleIconName, iOS uses these loose PNGs instead of Assets.car.
+    info.remove("CFBundleIconName");
+    info.insert("CFBundleIconFiles".into(), files(&iphone));
+    for (key, bases) in [("CFBundleIcons", &iphone), ("CFBundleIcons~ipad", &ipad)] {
+        let mut icons_dict = info.get(key).and_then(Value::as_dictionary).cloned().unwrap_or_default();
+        let mut primary = Dictionary::new();
+        primary.insert("CFBundleIconFiles".into(), files(bases));
+        primary.insert("UIPrerenderedIcon".into(), Value::Boolean(false));
+        icons_dict.insert("CFBundlePrimaryIcon".into(), Value::Dictionary(primary));
+        info.insert(key.into(), Value::Dictionary(icons_dict));
+    }
+    tracing::info!("Custom icon applied ({} files)", icons.len());
+    Ok(())
+}
+
+fn apply_info_changes(app_dir: &Path, info: &mut Dictionary, o: &SignOptions) -> Result<(), CoreError> {
+    let set = |info: &mut Dictionary, key: &str, value: Value| {
+        info.insert(key.into(), value);
+    };
+    if let Some(v) = o.custom_version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        set(info, "CFBundleShortVersionString", Value::String(v.into()));
+    }
+    if let Some(v) = o.custom_build.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        set(info, "CFBundleVersion", Value::String(v.into()));
+    }
+    if !o.icon_images.is_empty() {
+        apply_icons(app_dir, info, &o.icon_images)?;
+    }
+    if o.file_sharing {
+        set(info, "UIFileSharingEnabled", Value::Boolean(true));
+        set(info, "LSSupportsOpeningDocumentsInPlace", Value::Boolean(true));
+    }
+    if o.allow_all_devices {
+        info.remove("UISupportedDevices");
+        info.remove("UIRequiredDeviceCapabilities");
+        set(info, "UIDeviceFamily", Value::Array(vec![Value::Integer(1.into()), Value::Integer(2.into())]));
+    }
+    if o.promotion {
+        set(info, "CADisableMinimumFrameDurationOnPhone", Value::Boolean(true));
+    }
+    if o.game_mode {
+        set(info, "GCSupportsGameMode", Value::Boolean(true));
+        set(info, "LSApplicationCategoryType", Value::String("public.app-category.games".into()));
+    }
+    if let Some(min) = o.minimum_os.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        set(info, "MinimumOSVersion", Value::String(min.into()));
+        // Extensions can't require a newer iOS than the app.
+        let mut bundles = Vec::new();
+        nested_bundles(app_dir, &mut bundles);
+        for bundle in bundles {
+            let path = bundle.join("Info.plist");
+            let mut nested = read_plist(&path)?;
+            if string(&nested, "MinimumOSVersion").is_some_and(|v| version_less(min, &v)) {
+                nested.insert("MinimumOSVersion".into(), Value::String(min.into()));
+                write_plist(&path, &nested)?;
+            }
+        }
+    }
+    for edit in &o.plist_edits {
+        let key = edit.key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        match &edit.value {
+            PlistValue::Remove => {
+                info.remove(key);
+            }
+            PlistValue::Text { value } => set(info, key, Value::String(value.clone())),
+            PlistValue::Boolean { value } => set(info, key, Value::Boolean(*value)),
+            PlistValue::Integer { value } => set(info, key, Value::Integer((*value).into())),
+            PlistValue::Real { value } => set(info, key, Value::Real(*value)),
+        }
+        tracing::info!("Info.plist: {key} edited");
+    }
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)?.flatten() {
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// Copies tweak inputs into `apps/<id>/tweaks/` (kept for refreshing) and
+/// returns the copies.
+fn keep_tweaks(app_root: &Path, inputs: &[String]) -> Result<Vec<PathBuf>, CoreError> {
+    let dir = app_root.join("tweaks");
+    let mut kept = Vec::new();
+    for input in inputs {
+        let from = PathBuf::from(input);
+        let name = from
+            .file_name()
+            .ok_or_else(|| CoreError::internal(format!("Bad tweak path {input}")))?;
+        let to = dir.join(name);
+        if from != to {
+            fs::create_dir_all(&dir).map_err(CoreError::internal)?;
+            copy_tree(&from, &to).map_err(|e| CoreError::internal(format!("Can't copy tweak {input}: {e}")))?;
+        }
+        kept.push(to);
+    }
+    Ok(kept)
+}
+
+// ---------- extended virtual addressing ----------
+
+/// Creates the main App ID if needed and turns on Extended Virtual Addressing
+/// (paid teams). isideload then reuses the App ID and its new profile carries
+/// the entitlement.
+async fn enable_extended_va(
+    dev: &mut isideload::dev::developer_session::DeveloperSession,
+    team: &isideload::dev::developer_session::DeveloperTeam,
+    identifier: &str,
+    name: &str,
+) -> Result<(), CoreError> {
+    use isideload::dev::developer_session::AppIdsApi;
+    let list = dev.list_app_ids(team, None).await.map_err(CoreError::auth)?;
+    let app_id = match list.app_ids.into_iter().find(|a| a.identifier == identifier) {
+        Some(existing) => existing,
+        None => dev.add_app_id(team, name, identifier, None).await.map_err(CoreError::auth)?,
+    };
+    let mut headers = dev.get_headers().await.map_err(CoreError::auth)?;
+    headers.insert("Content-Type", http::HeaderValue::from_static("application/vnd.api+json"));
+    headers.insert("Accept", http::HeaderValue::from_static("application/vnd.api+json"));
+    let body = serde_json::json!({
+        "data": {
+            "type": "bundleIds",
+            "id": app_id.app_id_id,
+            "attributes": {
+                "hasExclusiveManagedCapabilities": false,
+                "teamId": team.team_id,
+                "bundleType": "bundle",
+                "identifier": app_id.identifier,
+                "seedId": team.team_id,
+                "name": app_id.name,
+            },
+            "relationships": {
+                "bundleIdCapabilities": {
+                    "data": [{
+                        "type": "bundleIdCapabilities",
+                        "attributes": { "settings": [], "enabled": true },
+                        "relationships": {
+                            "capability": { "data": { "id": "EXTENDED_VIRTUAL_ADDRESSING", "type": "capabilities" } }
+                        }
+                    }]
+                }
+            }
+        }
+    });
+    let url = format!("https://developerservices2.apple.com/services/v1/bundleIds/{}", app_id.app_id_id);
+    let response = dev
+        .get_grandslam_client()
+        .patch(&url)
+        .map_err(CoreError::auth)?
+        .headers(headers)
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| CoreError::internal(format!("Extended virtual addressing request failed: {e}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        tracing::error!("Extended virtual addressing refused ({status}): {text}");
+        return Err(CoreError::Auth {
+            message: format!(
+                "Apple refused Extended Virtual Addressing ({status}). It needs a paid Apple Developer Program account."
+            ),
+        });
+    }
+    tracing::info!("Extended Virtual Addressing enabled on {identifier}");
+    Ok(())
 }
 
 // ---------- zip helpers ----------
@@ -410,7 +690,27 @@ async fn sign_inner(
         .map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_icon_file(n, &bases)))
         .max_by_key(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
-    let has_icon = icon.is_some_and(|p| fs::copy(p, app_root.join("icon.png")).is_ok());
+    let custom_icon = options.icon_images.iter().max_by_key(|i| i.png.len());
+    let has_icon = match custom_icon {
+        Some(custom) => fs::write(app_root.join("icon.png"), &custom.png).is_ok(),
+        None => icon.is_some_and(|p| fs::copy(p, app_root.join("icon.png")).is_ok()),
+    };
+    if !options.icon_images.is_empty() {
+        let dir = app_root.join("custom-icons");
+        let _ = fs::create_dir_all(&dir);
+        for image in &options.icon_images {
+            if let Some(name) = Path::new(&image.file_name).file_name() {
+                let _ = fs::write(dir.join(name), &image.png);
+            }
+        }
+    }
+
+    if !options.tweak_paths.is_empty() {
+        progress.update(0.01, "Injecting tweaks".into());
+        let kept = keep_tweaks(app_root, &options.tweak_paths)?;
+        let app_dir = app_dir.clone();
+        blocking(move || crate::tweaks::inject(&app_dir, &kept).map(|_| ())).await?;
+    }
 
     // Developer session + team from the signed-in account.
     let (dev, team, email) = {
@@ -420,6 +720,13 @@ async fn sign_inner(
     };
 
     let mut dev = dev;
+    if options.extended_virtual_addressing {
+        progress.update(0.01, "Enabling extended virtual addressing".into());
+        let info = read_plist(&app_dir.join("Info.plist"))?;
+        let bundle_id = string(&info, "CFBundleIdentifier").unwrap_or_default();
+        let name = display_name(&info).unwrap_or_else(|| bundle_id.clone());
+        enable_extended_va(&mut dev, &team, &format!("{bundle_id}.{}", team.team_id), &name).await?;
+    }
     if let Some(udid) = options.device_udid.as_deref().filter(|u| !u.is_empty()) {
         progress.update(0.01, "Registering this device".into());
         use isideload::dev::developer_session::DevicesApi;
@@ -510,6 +817,94 @@ mod tests {
         assert_eq!(profile_expiry(&wrapped), Some(1798761600));
     }
 
+    #[test]
+    fn versions_compare() {
+        assert!(version_less("15.0", "16"));
+        assert!(version_less("16", "16.1"));
+        assert!(!version_less("17.0", "16.4"));
+        assert!(!version_less("16.0", "16"));
+    }
+
+    #[test]
+    fn icon_bases() {
+        assert_eq!(icon_base("SignerIcon60x60@3x.png"), "SignerIcon60x60");
+        assert_eq!(icon_base("SignerIcon83.5x83.5@2x~ipad.png"), "SignerIcon83.5x83.5");
+    }
+
+    #[test]
+    fn info_changes() {
+        let dir = std::env::temp_dir().join("signer-info-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut info = Dictionary::new();
+        info.insert("CFBundleIconName".into(), Value::String("AppIcon".into()));
+        info.insert("UISupportedDevices".into(), Value::Array(vec![]));
+        info.insert("Junk".into(), Value::Boolean(true));
+        let options = SignOptions {
+            custom_version: Some("9.9".into()),
+            custom_build: Some("42".into()),
+            file_sharing: true,
+            allow_all_devices: true,
+            promotion: true,
+            game_mode: true,
+            minimum_os: Some("15.0".into()),
+            icon_images: vec![
+                IconImage { file_name: "SignerIcon60x60@3x.png".into(), png: vec![1] },
+                IconImage { file_name: "SignerIcon76x76@2x~ipad.png".into(), png: vec![2] },
+            ],
+            plist_edits: vec![
+                PlistEdit { key: "Junk".into(), value: PlistValue::Remove },
+                PlistEdit { key: "Custom".into(), value: PlistValue::Integer { value: 7 } },
+            ],
+            ..SignOptions::plain()
+        };
+        apply_info_changes(&dir, &mut info, &options).unwrap();
+        assert_eq!(string(&info, "CFBundleShortVersionString").as_deref(), Some("9.9"));
+        assert_eq!(string(&info, "CFBundleVersion").as_deref(), Some("42"));
+        assert_eq!(info.get("UIFileSharingEnabled"), Some(&Value::Boolean(true)));
+        assert!(!info.contains_key("UISupportedDevices"));
+        assert!(!info.contains_key("CFBundleIconName"));
+        assert!(!info.contains_key("Junk"));
+        assert_eq!(info.get("Custom"), Some(&Value::Integer(7.into())));
+        assert_eq!(info.get("CADisableMinimumFrameDurationOnPhone"), Some(&Value::Boolean(true)));
+        let ipad = info["CFBundleIcons~ipad"].as_dictionary().unwrap()["CFBundlePrimaryIcon"]
+            .as_dictionary().unwrap()["CFBundleIconFiles"].as_array().unwrap().len();
+        assert_eq!(ipad, 2);
+        assert!(dir.join("SignerIcon60x60@3x.png").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Real-IPA tweak injection, left on disk for otool:
+    /// SIGNER_TEST_IPA=a.ipa SIGNER_TEST_TWEAKS=x.deb,y.dylib SIGNER_TEST_OUT=/tmp/out \
+    ///   cargo test -p signer-core --lib inject_real_ipa -- --ignored
+    #[test]
+    #[ignore]
+    fn inject_real_ipa() {
+        let ipa = std::env::var("SIGNER_TEST_IPA").expect("set SIGNER_TEST_IPA");
+        let tweaks: Vec<PathBuf> = std::env::var("SIGNER_TEST_TWEAKS")
+            .expect("set SIGNER_TEST_TWEAKS")
+            .split(',')
+            .map(PathBuf::from)
+            .collect();
+        let out = PathBuf::from(std::env::var("SIGNER_TEST_OUT").expect("set SIGNER_TEST_OUT"));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).unwrap();
+        extract(Path::new(&ipa), &out).unwrap();
+        let app = find_app_dir(&out.join("Payload")).unwrap();
+        let options = SignOptions {
+            file_sharing: true,
+            promotion: true,
+            minimum_os: Some("15.0".into()),
+            icon_images: vec![IconImage { file_name: "SignerIcon60x60@3x.png".into(), png: vec![0x89, b'P', b'N', b'G'] }],
+            ..SignOptions::plain()
+        };
+        apply_options(&app, &options).unwrap();
+        let loaded = crate::tweaks::inject(&app, &tweaks).unwrap();
+        println!("app: {}", app.display());
+        println!("injected: {loaded:?}");
+        assert!(!loaded.is_empty());
+    }
+
     /// Real-IPA check of extract → options → repackage (no signing).
     /// SIGNER_TEST_IPA=/path/app.ipa cargo test -p signer-core --lib -- --ignored
     #[test]
@@ -526,10 +921,7 @@ mod tests {
         let options = SignOptions {
             custom_bundle_id: Some("com.example.renamed".into()),
             custom_name: Some("Renamed".into()),
-            remove_extensions: false,
-            increased_memory_limit: false,
-            device_udid: None,
-            device_name: None,
+            ..SignOptions::plain()
         };
         apply_options(&app, &options).unwrap();
 
@@ -550,7 +942,7 @@ mod tests {
         println!("repackaged: {} {} ext={}", info.name, info.bundle_id, info.extension_count);
         assert_eq!(info.bundle_id, "com.example.renamed");
 
-        apply_options(&app, &SignOptions { remove_extensions: true, custom_bundle_id: None, custom_name: None, increased_memory_limit: false, device_udid: None, device_name: None }).unwrap();
+        apply_options(&app, &SignOptions { remove_extensions: true, ..SignOptions::plain() }).unwrap();
         let mut left = Vec::new();
         nested_bundles(&app, &mut left);
         assert!(left.is_empty(), "extensions left: {left:?}");

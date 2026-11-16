@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -69,10 +70,12 @@ private struct SignOptionsForm: View {
     let file: URL?
     let progress: (Float, String)?
 
-    @State private var customBundleId = ""
-    @State private var customName = ""
-    @State private var removeExtensions = false
-    @State private var increasedMemory = false
+    @State private var custom = Customization()
+    @State private var iconImage: UIImage?
+    @State private var photoItem: PhotosPickerItem?
+    @State private var pickingIconFile = false
+    @State private var pickingTweaks = false
+    @State private var tweakError: String?
 
     private var teamId: String? { account.account?.teams.first?.teamId }
     private var isSigning: Bool { progress != nil }
@@ -80,74 +83,199 @@ private struct SignOptionsForm: View {
     var body: some View {
         Form {
             Section {
-                AppHeader(info: info)
+                AppHeader(info: info, customIcon: iconImage, customName: custom.customName.trimmed.nilIfEmpty)
             }
 
+            iconSection
+            identitySection
+            compatibilitySection
+            performanceSection
+            tweaksSection
+
             Section {
-                TextField(info.bundleId, text: $customBundleId)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                TextField(info.name, text: $customName)
+                NavigationLink {
+                    PlistEditorView(edits: $custom.plistEdits)
+                } label: {
+                    LabeledContent("Info.plist editor") {
+                        Text(custom.plistEdits.isEmpty ? "None" : "\(custom.plistEdits.count) change\(custom.plistEdits.count == 1 ? "" : "s")")
+                    }
+                }
             } header: {
-                Text("Bundle ID and name")
-            } footer: {
-                Text("Leave blank to keep the originals. Your team ID is added to the bundle ID automatically.")
+                Text("Advanced")
             }
 
-            Section {
-                if info.extensionCount > 0 {
-                    Toggle("Remove extensions", isOn: $removeExtensions)
-                }
-                Toggle("Increased memory limit", isOn: $increasedMemory)
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if info.extensionCount > 0 {
-                        Text("This app has \(info.extensionCount) extension\(info.extensionCount == 1 ? "" : "s") (widgets, share sheets, Watch app). Each one uses an extra App ID; free accounts get 10 per week.")
-                    }
-                    Text("Increased memory limit helps emulators and games. Needs a paid developer account.")
-                }
-            }
-
-            Section {
-                if let (fraction, stage) = progress {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ProgressView(value: Double(fraction))
-                        Text(stage + "…").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    Button(portal.hasPairingFile ? "Sign & Install" : "Sign") { sign() }
-                        .frame(maxWidth: .infinity)
-                        .fontWeight(.semibold)
-                        .disabled(teamId == nil)
-                }
-            } footer: {
-                if teamId == nil {
-                    Text("Sign in on the Account tab first.")
-                } else if !portal.hasPairingFile {
-                    Text("Import a pairing file on the Account tab to install straight to this iPhone.")
-                } else if !portal.vpnConnected {
-                    Text("Connect LocalDevVPN before installing.")
+            signSection
+        }
+        .disabled(isSigning)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                    setIcon(image)
                 }
             }
         }
-        .disabled(isSigning)
+        .fileImporter(isPresented: $pickingIconFile, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), let image = UIImage(data: data) { setIcon(image) }
+        }
+        .fileImporter(isPresented: $pickingTweaks, allowedContentTypes: TweakFile.types,
+                      allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            tweakError = nil
+            for url in urls {
+                do {
+                    custom.tweaks.append(try TweakFile.importing(url))
+                } catch {
+                    tweakError = "Couldn't add \(url.lastPathComponent): \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    private var iconSection: some View {
+        Section {
+            HStack(spacing: 14) {
+                AppIconView(image: iconImage ?? info.iconPng.flatMap { UIImage(data: $0) }, size: 56)
+                VStack(alignment: .leading, spacing: 8) {
+                    PhotosPicker(selection: $photoItem, matching: .images) {
+                        Label("Choose from Photos", systemImage: "photo")
+                    }
+                    Button { pickingIconFile = true } label: {
+                        Label("Choose from Files", systemImage: "folder")
+                    }
+                    if iconImage != nil {
+                        Button("Use Original Icon", role: .destructive) {
+                            iconImage = nil
+                            custom.hasCustomIcon = false
+                        }
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("Icon")
+        } footer: {
+            Text("Square images look best. Transparent areas turn black, like every iOS icon.")
+        }
+    }
+
+    private var identitySection: some View {
+        Section {
+            LabeledField("Name", text: $custom.customName, placeholder: info.name)
+            LabeledField("Bundle ID", text: $custom.customBundleId, placeholder: info.bundleId, monospaced: true)
+            LabeledField("Version", text: $custom.customVersion, placeholder: info.version ?? "1.0", keyboard: .decimalPad)
+            LabeledField("Build", text: $custom.customBuild, placeholder: "Original", keyboard: .numbersAndPunctuation)
+        } header: {
+            Text("Identity")
+        } footer: {
+            Text("Leave blank to keep the originals. Your team ID is added to the bundle ID automatically, and extensions follow the new ID.")
+        }
+    }
+
+    private var compatibilitySection: some View {
+        Section {
+            if info.extensionCount > 0 {
+                Toggle("Remove extensions", isOn: $custom.removeExtensions)
+            }
+            Toggle("Show in Files app", isOn: $custom.fileSharing)
+            Toggle("Allow all devices", isOn: $custom.allowAllDevices)
+            LabeledField("Minimum iOS", text: $custom.minimumOS, placeholder: info.minimumOs ?? "—", keyboard: .decimalPad)
+        } header: {
+            Text("Compatibility")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if info.extensionCount > 0 {
+                    Text("\(info.extensionCount) extension\(info.extensionCount == 1 ? "" : "s") (widgets, share sheets, Watch app). Each uses an extra App ID; free accounts get 10 a week.")
+                }
+                Text("Show in Files exposes the app's Documents folder. Allow all devices removes iPhone/iPad-only and hardware restrictions. Lowering the minimum iOS only helps if the app doesn't really need newer APIs.")
+            }
+        }
+    }
+
+    private var performanceSection: some View {
+        Section {
+            Toggle("120 Hz ProMotion", isOn: $custom.promotion)
+            Toggle("Game Mode", isOn: $custom.gameMode)
+            Toggle("Increased memory limit", isOn: $custom.increasedMemoryLimit)
+            Toggle("Extended virtual addressing", isOn: $custom.extendedVirtualAddressing)
+        } header: {
+            Text("Performance")
+        } footer: {
+            Text("Increased memory and extended virtual addressing help emulators and big games. Both need a paid developer account.")
+        }
+    }
+
+    private var tweaksSection: some View {
+        Section {
+            ForEach(custom.tweaks) { tweak in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tweak.name).lineLimit(1)
+                    Text(tweak.kind).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .onDelete { custom.tweaks.remove(atOffsets: $0) }
+            Button { pickingTweaks = true } label: {
+                Label("Add Tweak", systemImage: "plus.circle")
+            }
+        } header: {
+            Text("Tweaks")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let tweakError { Text(tweakError).foregroundStyle(.red) }
+                Text(".dylib, .deb, .framework or .zip. CydiaSubstrate is replaced with the bundled ElleKit. Objective-C hooks work without a jailbreak; tweaks that patch C functions usually need JIT. App Store apps must be decrypted first.")
+            }
+        }
+    }
+
+    private var signSection: some View {
+        Section {
+            if let (fraction, stage) = progress {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: Double(fraction))
+                    Text(stage + "…").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } else {
+                Button(portal.hasPairingFile ? "Sign & Install" : "Sign") { sign() }
+                    .frame(maxWidth: .infinity)
+                    .fontWeight(.semibold)
+                    .disabled(teamId == nil)
+            }
+        } footer: {
+            if teamId == nil {
+                Text("Sign in on the Account tab first.")
+            } else if !portal.hasPairingFile {
+                Text("Import a pairing file on the Account tab to install straight to this iPhone.")
+            } else if !portal.vpnConnected {
+                Text("Connect LocalDevVPN before installing.")
+            } else if custom.changedCount > 0 {
+                Text("\(custom.changedCount) customization\(custom.changedCount == 1 ? "" : "s") will be applied.")
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func setIcon(_ image: UIImage) {
+        iconImage = image
+        custom.hasCustomIcon = true
     }
 
     private func sign() {
         guard let teamId, let file else { return }
-        let options = SignOptions(
-            customBundleId: customBundleId.trimmed.nilIfEmpty,
-            customName: customName.trimmed.nilIfEmpty,
-            removeExtensions: removeExtensions,
-            increasedMemoryLimit: increasedMemory,
-            deviceUdid: portal.udid,
-            deviceName: portal.deviceName)
+        let icons = iconImage.map(IconRenderer.images(from:)) ?? []
+        let options = custom.signOptions(icons: icons, deviceUdid: portal.udid, deviceName: portal.deviceName)
+        let saved = custom
         Task {
             await signer.sign(
                 info: info, file: file, teamId: teamId, options: options,
-                portal: portal, library: library)
+                customization: saved, portal: portal, library: library)
             if case .done(let app) = signer.state, portal.hasPairingFile {
                 await installer.install(app, library: library, portal: portal)
             }
@@ -155,14 +283,94 @@ private struct SignOptionsForm: View {
     }
 }
 
+/// Label on the left, text field on the right.
+private struct LabeledField: View {
+    let title: String
+    @Binding var text: String
+    let placeholder: String
+    var monospaced = false
+    var keyboard: UIKeyboardType = .default
+
+    init(_ title: String, text: Binding<String>, placeholder: String, monospaced: Bool = false,
+         keyboard: UIKeyboardType = .default) {
+        self.title = title
+        self._text = text
+        self.placeholder = placeholder
+        self.monospaced = monospaced
+        self.keyboard = keyboard
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            TextField(placeholder, text: $text)
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(keyboard)
+                .font(monospaced ? .system(.body, design: .monospaced) : .body)
+        }
+    }
+}
+
+/// Raw Info.plist key editor.
+private struct PlistEditorView: View {
+    @Binding var edits: [PlistEditDraft]
+
+    var body: some View {
+        Form {
+            ForEach($edits) { $edit in
+                Section {
+                    TextField("Key, e.g. UIStatusBarHidden", text: $edit.key)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.body, design: .monospaced))
+                    Picker("Type", selection: $edit.kind) {
+                        ForEach(PlistEditDraft.Kind.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    switch edit.kind {
+                    case .text:
+                        TextField("Value", text: $edit.text)
+                    case .number:
+                        TextField("Number", text: $edit.text).keyboardType(.numbersAndPunctuation)
+                    case .boolean:
+                        Toggle("Value", isOn: $edit.flag)
+                    case .remove:
+                        Text("The key is removed from Info.plist.").foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    if !edit.key.trimmed.isEmpty && edit.edit == nil {
+                        Text("Enter a valid number.").foregroundStyle(.red)
+                    }
+                }
+            }
+            .onDelete { edits.remove(atOffsets: $0) }
+
+            Section {
+                Button {
+                    edits.append(PlistEditDraft())
+                } label: {
+                    Label("Add Key", systemImage: "plus.circle")
+                }
+            } footer: {
+                Text("Changes apply to the main app's Info.plist after the other options. Swipe a key to delete it.")
+            }
+        }
+        .navigationTitle("Info.plist")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditButton() }
+    }
+}
+
 private struct AppHeader: View {
     let info: IpaInfo
+    var customIcon: UIImage? = nil
+    var customName: String? = nil
 
     var body: some View {
         HStack(spacing: 14) {
-            AppIconView(image: info.iconPng.flatMap { UIImage(data: $0) }, size: 60)
+            AppIconView(image: customIcon ?? info.iconPng.flatMap { UIImage(data: $0) }, size: 60)
             VStack(alignment: .leading, spacing: 2) {
-                Text(info.name).font(.headline)
+                Text(customName ?? info.name).font(.headline)
                 Text(info.bundleId).font(.caption).foregroundStyle(.secondary)
                 Text([info.version.map { "v\($0)" },
                       ByteCountFormatter.string(fromByteCount: Int64(info.sizeBytes), countStyle: .file),

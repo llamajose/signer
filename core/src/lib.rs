@@ -14,9 +14,11 @@ mod auth;
 mod device;
 mod devportal;
 mod logging;
+mod macho;
 mod portal;
 mod signing;
 mod storage;
+mod tweaks;
 
 pub use auth::{
     AccountInfo, TeamInfo, TrustedPhone, TwoFactorAction, TwoFactorHandler, TwoFactorMethod,
@@ -34,7 +36,9 @@ pub use portal::{
     SigningExport, app_id_usage, ensure_certificate, export_signing_bundle, read_pairing_file,
     register_device,
 };
-pub use signing::{IpaInfo, SignOptions, SignProgress, SignedApp, inspect_ipa, sign_ipa};
+pub use signing::{
+    IconImage, IpaInfo, PlistEdit, PlistValue, SignOptions, SignProgress, SignedApp, inspect_ipa, sign_ipa,
+};
 pub use storage::SecureStore;
 
 uniffi::setup_scaffolding!();

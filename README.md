@@ -7,6 +7,22 @@ like iloader/Sideloadly, but running on the iPhone itself through LocalDevVPN + 
 > **This is a vibecoded project.** Most of the code was written with an AI assistant and has
 > only been tested by one person on their own devices. Read the disclaimers below before using it.
 
+## Tweak injection
+
+Tweaks are copied into `<App>.app/Frameworks/`, a `LC_LOAD_DYLIB` is added to the main executable
+(in the existing header padding, so nothing else moves), and any reference to CydiaSubstrate /
+libsubstrate / libsubstitute is redirected to the bundled [ElleKit](https://github.com/evelyneee/ellekit).
+Objective-C hooks work without a jailbreak; tweaks that patch C functions usually need JIT.
+App Store IPAs must be decrypted first. `tools/test-tweak/build.sh` builds a small test tweak (`.dylib`
+and rootless `.deb`) that shows an alert when it loads.
+
+## Third-party code
+
+- [isideload](https://github.com/nab138/isideload) (MIT): Apple ID auth, developer portal, signing, install
+- [idevice](https://github.com/jkcoxson/idevice) (MIT): device communication, RemotePairing tunnel
+- [ElleKit](https://github.com/evelyneee/ellekit) (BSD-3-Clause): bundled as `core/assets/libellekit.dylib`
+  (built by `scripts/build-ellekit.sh`); license in `core/assets/ELLEKIT-LICENSE.txt`
+
 ## Disclaimers
 
 - **Not affiliated with Apple.** Signer is not made, endorsed or supported by Apple. "Apple",
@@ -75,6 +91,8 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Step 4: signing on device: IPA inspect (name, icon, extensions), custom bundle ID/name (extension IDs rewritten), remove extensions, increased memory limit, App IDs + app groups + profiles via isideload, signed IPA kept and shareable, "Open in Signer" for .ipa files
 - [x] Developer Portal browser: App IDs (copy, capabilities, add, delete), certificates (copy, revoke), provisioning profiles (share .mobileprovision), devices (copy UDID, register), app groups, team quota
 - [x] Step 5: install on device over LocalDevVPN: lockdown pairing files (10.7.0.1:62078 loopback) and RemotePairing/JIT files (10.7.0.1:49152 → TLS-PSK tunnel → RSD), iloader combined files try lockdown first; device registered before signing; Sign & Install; VPN status + Test Connection
+- [x] Customize before signing: custom icon (all sizes generated), name, bundle ID, version/build, Files access, allow all devices, minimum iOS, 120 Hz, Game Mode, increased memory, extended virtual addressing, raw Info.plist editor
+- [x] Tweak injection: .dylib / .deb (rootless or rootful; gz/xz/lzma/zstd) / .framework / .zip, with CydiaSubstrate references redirected to the bundled ElleKit
 - [ ] Step 6: refresh
 - [ ] Step 7: full UI
 
