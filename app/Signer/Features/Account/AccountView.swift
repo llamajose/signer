@@ -40,18 +40,26 @@ struct AccountView: View {
                         importingPairing = true
                     } label: {
                         LabeledContent {
-                            Text(pairingValue)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Text(pairingValue).foregroundStyle(.secondary)
+                                StatusDot(level: pairingLevel)
+                            }
                         } label: {
                             Label("Pairing file", systemImage: "link")
                         }
                     }
                     .tint(.primary)
                     if let usage = portal.appIdUsage {
-                        LabeledContent {
-                            Text(Self.usageText(usage)).foregroundStyle(.secondary)
-                        } label: {
-                            Label("App IDs", systemImage: "number")
+                        VStack(alignment: .leading, spacing: 6) {
+                            LabeledContent {
+                                Text(Self.usageText(usage)).foregroundStyle(.secondary)
+                            } label: {
+                                Label("App IDs", systemImage: "number")
+                            }
+                            if let max = usage.maxQuantity, max > 0, let left = usage.availableQuantity {
+                                ProgressView(value: Double(Int64(max) - left), total: Double(max))
+                                    .tint(left <= 2 ? .orange : .accentColor)
+                            }
                         }
                     }
                     NavigationLink {
@@ -67,8 +75,10 @@ struct AccountView: View {
                     }
                     .disabled(account.account == nil)
                     LabeledContent {
-                        Text(portal.vpnConnected ? "Connected" : "Not connected")
-                            .foregroundStyle(portal.vpnConnected ? .green : .secondary)
+                        HStack(spacing: 6) {
+                            Text(portal.vpnConnected ? "Connected" : "Not connected").foregroundStyle(.secondary)
+                            StatusDot(level: portal.vpnConnected ? .good : .unknown)
+                        }
                     } label: {
                         Label("LocalDevVPN", systemImage: "network")
                     }
@@ -137,6 +147,12 @@ struct AccountView: View {
 }
 
 extension AccountView {
+    var pairingLevel: StatusLevel {
+        guard portal.pairingKind != nil else { return .unknown }
+        if portal.connectionError != nil { return .bad }
+        return portal.udid == nil ? .warning : .good
+    }
+
     var pairingValue: String {
         guard let kind = portal.pairingKind else { return "Import" }
         if let udid = portal.udid { return "…" + udid.suffix(6) }
@@ -175,12 +191,18 @@ private struct CertificateRow: View {
                 if portal.working == .certificate {
                     ProgressView()
                 } else if let certificate {
-                    Text(certificate.expiresAt < .now
-                         ? "Expired"
-                         : "Until " + certificate.expiresAt.formatted(date: .abbreviated, time: .omitted))
-                        .foregroundStyle(certificate.expiresAt < .now ? .red : .secondary)
+                    HStack(spacing: 6) {
+                        Text(certificate.expiresAt < .now
+                             ? "Expired"
+                             : "Until " + certificate.expiresAt.formatted(date: .abbreviated, time: .omitted))
+                            .foregroundStyle(.secondary)
+                        StatusDot(level: level(certificate.expiresAt))
+                    }
                 } else {
-                    Text(teamId == nil ? "Sign in first" : "Set Up").foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(teamId == nil ? "Sign in first" : "Set Up").foregroundStyle(.secondary)
+                        StatusDot(level: .unknown)
+                    }
                 }
             } label: {
                 Label("Certificate", systemImage: "checkmark.seal")
@@ -188,6 +210,11 @@ private struct CertificateRow: View {
         }
         .tint(.primary)
         .disabled(teamId == nil || portal.isWorking)
+    }
+
+    private func level(_ expires: Date) -> StatusLevel {
+        let days = expires.timeIntervalSinceNow / 86_400
+        return days < 0 ? .bad : days < 7 ? .warning : .good
     }
 }
 

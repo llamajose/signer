@@ -15,6 +15,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use idevice::RsdService;
+use idevice::lockdown::LockdownClient;
 use idevice::pairing_file::PairingFile;
 use idevice::provider::TcpProvider;
 use idevice::remote_pairing::{RemotePairingClient, RpPairingFile, RpPairingSocket, connect_tls_psk_tunnel_native};
@@ -184,14 +186,28 @@ async fn connect_tunnel(bytes: &[u8]) -> Result<(Connection, DeviceInfo), CoreEr
     adapter.set_mss(mtu.min(8192) - 60);
     let mut adapter = adapter.to_async_handle();
     let rsd_stream = with_timeout("Reaching RSD", adapter.connect(rsd_port)).await?;
-    let handshake = with_timeout("RSD handshake", RsdHandshake::new(rsd_stream)).await?;
+    let mut handshake = with_timeout("RSD handshake", RsdHandshake::new(rsd_stream)).await?;
 
+    // The handshake has no device name; lockdown over the trusted tunnel does.
+    let name = match tokio::time::timeout(
+        Duration::from_secs(5),
+        <LockdownClient as RsdService>::connect_rsd(&mut adapter, &mut handshake),
+    )
+    .await
+    {
+        Ok(Ok(mut lockdown)) => lockdown
+            .get_value(Some("DeviceName"), None)
+            .await
+            .ok()
+            .and_then(|v| v.as_string().map(str::to_string)),
+        _ => None,
+    };
     let prop = |k: &str| handshake.properties.get(k).and_then(Value::as_string).map(str::to_string);
     let udid = prop("UniqueDeviceID")
         .ok_or_else(|| CoreError::internal("The device didn't report its UDID over the tunnel."))?;
     let info = DeviceInfo {
         udid,
-        name: prop("DeviceName"),
+        name: name.or_else(|| prop("DeviceName")),
         ios_version: prop("OSVersion").or_else(|| prop("ProductVersion")),
         transport: "RemotePairing tunnel".into(),
     };

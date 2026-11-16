@@ -3,24 +3,39 @@ import SwiftUI
 struct AppsView: View {
     @Environment(AppLibrary.self) private var library
     @Environment(AppModel.self) private var model
+    @Environment(AccountModel.self) private var account
     @Environment(PortalModel.self) private var portal
     @Environment(InstallModel.self) private var installer
     @Environment(RefreshModel.self) private var refresher
 
+    private var isReady: Bool {
+        account.account != nil && portal.hasPairingFile && portal.udid != nil && portal.vpnConnected
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
+            List {
+                if !isReady {
+                    Section {
+                        SetupChecklist()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+
                 if library.apps.isEmpty {
-                    ContentUnavailableView {
-                        Label("No apps yet", systemImage: "app.dashed")
-                    } description: {
-                        Text("Apps you sign show up here with their days left.")
-                    } actions: {
-                        Button("Import an IPA") { model.selectedTab = .import }
-                            .buttonStyle(.borderedProminent)
+                    Section {
+                        EmptyLibrary()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
                 } else {
-                    List {
+                    Section {
+                        SummaryCard()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                    Section {
                         ForEach(library.apps) { app in
                             AppRow(app: app)
                                 .swipeActions {
@@ -53,47 +68,32 @@ struct AppsView: View {
                                     }
                                 }
                         }
+                    } footer: {
+                        Text("Swipe right to refresh, left to reinstall or remove.")
                     }
                 }
             }
+            .listSectionSpacing(14)
             .navigationTitle("Apps")
-            .toolbar {
-                if !library.apps.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        if refresher.isRefreshingAll {
-                            ProgressView()
-                        } else {
-                            Button("Refresh All", systemImage: "arrow.clockwise") {
-                                Notifier.requestPermission()
-                                Task { _ = await refresher.refreshAll(withinDays: nil) }
-                            }
-                        }
-                    }
-                }
-            }
             .safeAreaInset(edge: .bottom) {
                 if let summary = refresher.lastSummary, !refresher.isRefreshingAll {
                     Text(summary)
                         .font(.footnote)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .glassCard(cornerRadius: 16, padding: 12)
                         .padding(.horizontal)
                         .padding(.bottom, 4)
                         .onTapGesture { refresher.dismissSummary() }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .safeAreaInset(edge: .top) {
-                if !library.apps.isEmpty && portal.hasPairingFile && !portal.vpnConnected {
-                    Label("LocalDevVPN isn't connected. Connect it to install apps.", systemImage: "network.slash")
-                        .font(.footnote)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal)
-                }
-            }
+            .animation(.default, value: refresher.lastSummary)
             .onAppear { portal.refreshVPN() }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(3))
+                    portal.refreshVPN()
+                }
+            }
         }
     }
 
@@ -110,6 +110,128 @@ struct AppsView: View {
     }
 }
 
+// MARK: - Setup checklist
+
+private struct SetupChecklist: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AccountModel.self) private var account
+    @Environment(PortalModel.self) private var portal
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Get set up").font(.headline)
+            Step(done: account.account != nil, title: "Sign in with your Apple ID",
+                 detail: account.isSigningIn ? "Signing in…" : nil, action: "Sign In") {
+                model.selectedTab = .account
+            }
+            Step(done: portal.hasPairingFile && portal.udid != nil, title: "Import a pairing file",
+                 detail: portal.hasPairingFile && portal.udid == nil ? "Tap Test Connection to finish" : "From iloader, StikDebug or Madeira",
+                 action: "Import") {
+                model.selectedTab = .account
+            }
+            Step(done: portal.vpnConnected, title: "Connect LocalDevVPN",
+                 detail: "Open LocalDevVPN and tap Connect, on Wi-Fi", action: nil, link: Self.localDevVPN) {}
+        }
+        .glassCard()
+    }
+
+    static let localDevVPN = URL(string: "https://apps.apple.com/app/id6755608044")!
+
+    private struct Step: View {
+        let done: Bool
+        let title: String
+        var detail: String?
+        let action: String?
+        var link: URL? = nil
+        let perform: () -> Void
+
+        var body: some View {
+            HStack(spacing: 12) {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(done ? Color.green : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).strikethrough(done, color: .secondary).foregroundStyle(done ? .secondary : .primary)
+                    if let detail, !done {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if !done {
+                    if let action {
+                        Button(action, action: perform).buttonStyle(.bordered).controlSize(.small)
+                    } else if let link {
+                        Link("Get App", destination: link).buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Summary + empty state
+
+private struct SummaryCard: View {
+    @Environment(AppLibrary.self) private var library
+    @Environment(RefreshModel.self) private var refresher
+
+    private var next: LibraryApp? { library.apps.min { $0.expiresAt < $1.expiresAt } }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(library.apps.count) app\(library.apps.count == 1 ? "" : "s")")
+                    .font(.title2.weight(.semibold))
+                if let next {
+                    Text(next.daysLeft < 1
+                         ? "\(next.name) has expired"
+                         : "\(next.name) expires next, in \(next.daysLeft) day\(next.daysLeft == 1 ? "" : "s")")
+                        .font(.footnote)
+                        .foregroundStyle(next.daysLeft <= 3 ? .orange : .secondary)
+                }
+            }
+            Spacer()
+            if refresher.isRefreshingAll {
+                ProgressView()
+            } else {
+                Button {
+                    Notifier.requestPermission()
+                    Task { _ = await refresher.refreshAll(withinDays: nil) }
+                } label: {
+                    Label("Refresh All", systemImage: "arrow.clockwise")
+                }
+                .prominentGlassButton()
+            }
+        }
+        .glassCard()
+    }
+}
+
+private struct EmptyLibrary: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "square.dashed.inset.filled")
+                .font(.system(size: 44))
+                .foregroundStyle(.tint)
+            Text("No apps yet").font(.title3.weight(.semibold))
+            Text("Sign an IPA and it shows up here with its days left, ready to refresh.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Import an IPA") { model.selectedTab = .import }
+                .prominentGlassButton()
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .glassCard()
+    }
+}
+
+// MARK: - Row
+
 private struct AppRow: View {
     @Environment(AppLibrary.self) private var library
     @Environment(InstallModel.self) private var installer
@@ -124,9 +246,14 @@ private struct AppRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AppIconView(image: library.iconURL(for: app).flatMap { UIImage(contentsOfFile: $0.path) }, size: 48)
+            AppIconView(image: library.iconURL(for: app).flatMap { UIImage(contentsOfFile: $0.path) }, size: 52)
             VStack(alignment: .leading, spacing: 3) {
-                Text(app.name).font(.headline)
+                HStack(spacing: 6) {
+                    Text(app.name).font(.headline).lineLimit(1)
+                    if let version = app.version {
+                        Text(version).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Text(app.bundleId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let (fraction, stage) = activity {
                     ProgressView(value: Double(fraction)) {
@@ -135,9 +262,20 @@ private struct AppRow: View {
                 } else {
                     HStack(spacing: 6) {
                         DaysLeftPill(days: app.daysLeft)
-                        Text(app.installed ? "Installed" : "Not installed")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        if app.installed {
+                            Label("Installed", systemImage: "checkmark.circle.fill")
+                                .labelStyle(.titleAndIcon)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Not installed").font(.caption2).foregroundStyle(.orange)
+                        }
+                        if !(app.customization?.tweaks.isEmpty ?? true) {
+                            Image(systemName: "puzzlepiece.extension.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.tint)
+                                .accessibilityLabel("Has tweaks")
+                        }
                     }
                     if let error = refresher.errors[app.id] ?? installer.errors[app.id] {
                         Text(error).font(.caption2).foregroundStyle(.red).lineLimit(3)
@@ -145,7 +283,7 @@ private struct AppRow: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 }
 

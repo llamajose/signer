@@ -94,6 +94,6 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Customize before signing: custom icon (all sizes generated), name, bundle ID, version/build, Files access, allow all devices, minimum iOS, 120 Hz, Game Mode, increased memory, extended virtual addressing, raw Info.plist editor
 - [x] Tweak injection: .dylib / .deb (rootless or rootful; gz/xz/lzma/zstd) / .framework / .zip, with CydiaSubstrate references redirected to the bundled ElleKit
 - [x] Step 6: refresh: Refresh All / per-app refresh (re-sign from the kept original IPA with saved settings, tweaks and icon, then reinstall), "Refresh Apps" Shortcuts action, background refresh, notifications
-- [ ] Step 7: full UI
+- [x] Step 7: UI: app icon + violet accent, Liquid Glass cards on iOS 26+ (material fallback), setup checklist, Apps summary card with Refresh All, Import drop zone (drag & drop on iPad), status dots + App ID usage bar, real device name over the tunnel
 
 Uses private Apple developer APIs via isideload. Use at your own risk.

@@ -13,14 +13,7 @@ struct ImportView: View {
             Group {
                 switch signer.state {
                 case .idle:
-                    ContentUnavailableView {
-                        Label("Import an IPA", systemImage: "square.and.arrow.down")
-                    } description: {
-                        Text("Pick an IPA from Files, or share one to Signer from any app.")
-                    } actions: {
-                        Button("Choose IPA") { picking = true }
-                            .buttonStyle(.borderedProminent)
-                    }
+                    ImportDropZone { picking = true }
                 case .inspecting:
                     ProgressView("Reading IPA…")
                 case .ready(let info, let file):
@@ -52,6 +45,73 @@ struct ImportView: View {
                 if case .success(let url) = result {
                     Task { await signer.load(url) }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Idle
+
+private struct ImportDropZone: View {
+    @Environment(SignModel.self) private var signer
+    let choose: () -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 14) {
+                    Image(systemName: "shippingbox.and.arrow.backward")
+                        .font(.system(size: 52, weight: .light))
+                        .foregroundStyle(.tint)
+                        .symbolEffect(.bounce, value: targeted)
+                    Text("Import an IPA").font(.title2.weight(.semibold))
+                    Text("Customize it, add tweaks, then sign and install it on this iPhone.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button(action: choose) {
+                        Label("Choose from Files", systemImage: "folder")
+                            .frame(maxWidth: 260)
+                    }
+                    .prominentGlassButton()
+                    .controlSize(.large)
+                }
+                .padding(.vertical, 28)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
+                        .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.4))
+                }
+                .glassCard(padding: 0)
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard let url = urls.first(where: { $0.pathExtension.lowercased() == "ipa" }) else { return false }
+                    Task { await signer.load(url) }
+                    return true
+                } isTargeted: { targeted = $0 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Tip(icon: "square.and.arrow.up", text: "Share an .ipa to Signer from Safari, Files or AirDrop.")
+                    Tip(icon: "puzzlepiece.extension", text: "Add .dylib or .deb tweaks on the next screen.")
+                    Tip(icon: "arrow.clockwise", text: "Signed apps keep their settings for one-tap refresh.")
+                }
+                .glassCard()
+            }
+            .padding()
+        }
+    }
+
+    private struct Tip: View {
+        let icon: String
+        let text: String
+
+        var body: some View {
+            Label {
+                Text(text).font(.footnote).foregroundStyle(.secondary)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(.tint)
             }
         }
     }
