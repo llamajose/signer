@@ -2868,6 +2868,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "isideload",
+ "plist",
  "rootcause",
  "rustls",
  "thiserror",
@@ -2875,6 +2876,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uniffi",
+ "zip",
 ]
 
 [[package]]

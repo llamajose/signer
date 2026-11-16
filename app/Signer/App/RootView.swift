@@ -19,5 +19,6 @@ struct RootView: View {
     RootView()
         .environment(AppModel())
         .environment(AccountModel())
+        .environment(PortalModel())
         .environment(LogStore.shared)
 }

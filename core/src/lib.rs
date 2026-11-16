@@ -12,6 +12,7 @@ use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, Layer};
 
 mod auth;
 mod logging;
+mod portal;
 mod storage;
 
 pub use auth::{
@@ -19,6 +20,11 @@ pub use auth::{
     TwoFactorPrompt, current_account, default_anisette_url, sign_in, sign_out,
 };
 pub use logging::{LogLevel, LogSink};
+pub use portal::{
+    AppIdUsage, CertificateInfo, CertificateLimitHandler, PairingInfo, PortalCertificate,
+    SigningExport, app_id_usage, ensure_certificate, export_signing_bundle, read_pairing_file,
+    register_device,
+};
 pub use storage::SecureStore;
 
 uniffi::setup_scaffolding!();
@@ -85,7 +91,6 @@ mod tests {
 }
 
 /// Process-wide state. Created once by `init_core`.
-#[allow(dead_code)] // storage_dir is used from the signing step onward
 pub(crate) struct Core {
     pub(crate) runtime: Runtime,
     pub(crate) storage_dir: PathBuf,

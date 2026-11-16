@@ -1,8 +1,14 @@
 import SwiftUI
 
+import UniformTypeIdentifiers
+
 struct AccountView: View {
     @Environment(AppModel.self) private var model
     @Environment(AccountModel.self) private var account
+    @Environment(PortalModel.self) private var portal
+    @State private var importingPairing = false
+
+    private var teamId: String? { account.account?.teams.first?.teamId }
 
     var body: some View {
         NavigationStack {
@@ -28,10 +34,45 @@ struct AccountView: View {
                     Text("Generates the device data Apple requires for sign-in.")
                 }
 
-                Section("Status") {
-                    StatusRow(title: "Certificate", value: "None", systemImage: "checkmark.seal")
-                    StatusRow(title: "Pairing file", value: "Not imported", systemImage: "link")
-                    StatusRow(title: "LocalDevVPN", value: "Unknown", systemImage: "network")
+                Section {
+                    CertificateRow(teamId: teamId)
+                    Button {
+                        importingPairing = true
+                    } label: {
+                        LabeledContent {
+                            Text(portal.udid.map { "…" + $0.suffix(6) } ?? "Import")
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Label("Pairing file", systemImage: "link")
+                        }
+                    }
+                    .tint(.primary)
+                    if let usage = portal.appIdUsage {
+                        LabeledContent {
+                            Text(Self.usageText(usage)).foregroundStyle(.secondary)
+                        } label: {
+                            Label("App IDs", systemImage: "number")
+                        }
+                    }
+                    NavigationLink {
+                        ExportSigningView()
+                    } label: {
+                        Label("Export p12 + Profile", systemImage: "archivebox")
+                    }
+                    .disabled(account.account == nil)
+                    LabeledContent {
+                        Text("Unknown").foregroundStyle(.secondary)
+                    } label: {
+                        Label("LocalDevVPN", systemImage: "network")
+                    }
+                } header: {
+                    Text("Signing")
+                } footer: {
+                    if let error = portal.lastError {
+                        Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    } else {
+                        Text("The pairing file comes from iloader or idevice_pair on a computer. It identifies this device to Apple and is used later to install apps.")
+                    }
                 }
 
                 Section("About") {
@@ -47,6 +88,25 @@ struct AccountView: View {
                 }
             }
             .navigationTitle("Account")
+            .fileImporter(
+                isPresented: $importingPairing,
+                allowedContentTypes: Self.pairingTypes
+            ) { result in
+                if case .success(let url) = result { portal.importPairingFile(from: url) }
+            }
+            .task(id: teamId) {
+                if let teamId { await portal.refreshUsage(teamId: teamId) }
+            }
+            .background {
+                Color.clear.sheet(isPresented: Binding(
+                    get: { portal.revokeCandidates != nil },
+                    set: { presented in if !presented { portal.answerRevoke([]) } }
+                )) {
+                    if let candidates = portal.revokeCandidates {
+                        RevokeCertificatesSheet(certificates: candidates) { portal.answerRevoke($0) }
+                    }
+                }
+            }
             .sheet(isPresented: Binding(
                 get: { account.pendingPrompt != nil },
                 set: { presented in if !presented { account.answerPrompt(.cancel) } }
@@ -56,6 +116,55 @@ struct AccountView: View {
                 }
             }
         }
+    }
+}
+
+extension AccountView {
+    static let pairingTypes: [UTType] = {
+        var types: [UTType] = [.propertyList, .xml, .data]
+        if let pairing = UTType(filenameExtension: "mobiledevicepairing") { types.insert(pairing, at: 0) }
+        return types
+    }()
+
+    static func usageText(_ usage: AppIdUsage) -> String {
+        if let max = usage.maxQuantity, let available = usage.availableQuantity {
+            return "\(available) of \(max) left this week"
+        }
+        return "\(usage.registered) registered"
+    }
+}
+
+private struct CertificateRow: View {
+    @Environment(PortalModel.self) private var portal
+    let teamId: String?
+
+    private var certificate: PortalModel.StoredCertificate? {
+        guard let cert = portal.certificate, cert.teamId == teamId else { return nil }
+        return cert
+    }
+
+    var body: some View {
+        Button {
+            guard let teamId else { return }
+            Task { await portal.setUpCertificate(teamId: teamId) }
+        } label: {
+            LabeledContent {
+                if portal.working == .certificate {
+                    ProgressView()
+                } else if let certificate {
+                    Text(certificate.expiresAt < .now
+                         ? "Expired"
+                         : "Until " + certificate.expiresAt.formatted(date: .abbreviated, time: .omitted))
+                        .foregroundStyle(certificate.expiresAt < .now ? .red : .secondary)
+                } else {
+                    Text(teamId == nil ? "Sign in first" : "Set Up").foregroundStyle(.secondary)
+                }
+            } label: {
+                Label("Certificate", systemImage: "checkmark.seal")
+            }
+        }
+        .tint(.primary)
+        .disabled(teamId == nil || portal.isWorking)
     }
 }
 
@@ -126,6 +235,7 @@ private struct SignInSection: View {
 
 private struct SignedInSection: View {
     @Environment(AccountModel.self) private var account
+    @Environment(PortalModel.self) private var portal
     let info: AccountInfo
 
     private var displayName: String {
@@ -164,7 +274,10 @@ private struct SignedInSection: View {
 
         Section {
             Button("Sign Out", role: .destructive) {
-                Task { await account.logout() }
+                Task {
+                    await account.logout()
+                    portal.signedOut()
+                }
             }
         }
     }

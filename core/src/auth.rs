@@ -8,7 +8,7 @@ use isideload::anisette::remote_v3::{DEFAULT_ANISETTE_V3_URL, RemoteV3AnisettePr
 use isideload::auth::apple_account::{
     AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
 };
-use isideload::dev::developer_session::{DeveloperSession, TeamsApi};
+use isideload::dev::developer_session::{DeveloperSession, DeveloperTeam, TeamsApi};
 use tokio::sync::Mutex;
 
 use crate::storage::ForeignStorage;
@@ -76,11 +76,22 @@ pub struct AccountInfo {
 
 // ---------- session state ----------
 
-#[allow(dead_code)] // account/dev are used by the dev-portal and signing steps
+#[allow(dead_code)] // account is used by the signing step
 pub(crate) struct Session {
     pub(crate) account: AppleAccount,
     pub(crate) dev: DeveloperSession,
+    pub(crate) teams: Vec<DeveloperTeam>,
     pub(crate) info: AccountInfo,
+}
+
+impl Session {
+    pub(crate) fn team(&self, team_id: &str) -> Result<DeveloperTeam, CoreError> {
+        self.teams
+            .iter()
+            .find(|t| t.team_id == team_id)
+            .cloned()
+            .ok_or_else(|| CoreError::internal(format!("team {team_id} not found on this account")))
+    }
 }
 
 pub(crate) static SESSION: LazyLock<Mutex<Option<Session>>> = LazyLock::new(|| Mutex::new(None));
@@ -211,12 +222,15 @@ async fn sign_in_inner(
         .await
         .map_err(CoreError::auth)?;
 
-    let teams = dev
-        .list_teams()
-        .await
-        .map_err(CoreError::auth)?
-        .into_iter()
-        .map(|t| TeamInfo { team_id: t.team_id, name: t.name, kind: t.r#type, status: t.status })
+    let teams = dev.list_teams().await.map_err(CoreError::auth)?;
+    let team_infos = teams
+        .iter()
+        .map(|t| TeamInfo {
+            team_id: t.team_id.clone(),
+            name: t.name.clone(),
+            kind: t.r#type.clone(),
+            status: t.status.clone(),
+        })
         .collect::<Vec<_>>();
 
     let (first_name, last_name) = match account.get_name() {
@@ -224,10 +238,10 @@ async fn sign_in_inner(
         Err(_) => (None, None),
     };
 
-    let info = AccountInfo { email, first_name, last_name, teams };
+    let info = AccountInfo { email, first_name, last_name, teams: team_infos };
     tracing::info!("Signed in, {} team(s) available", info.teams.len());
 
-    *SESSION.lock().await = Some(Session { account, dev, info: info.clone() });
+    *SESSION.lock().await = Some(Session { account, dev, teams, info: info.clone() });
     Ok(info)
 }
 

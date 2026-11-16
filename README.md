@@ -3,6 +3,34 @@
 On-device iOS app signer. Signs and installs IPAs with your own Apple ID (free or paid),
 like iloader/Sideloadly, but running on the iPhone itself through LocalDevVPN + a pairing file.
 
+> [!WARNING]
+> **This is a vibecoded project.** Most of the code was written with an AI assistant and has
+> only been tested by one person on their own devices. Read the disclaimers below before using it.
+
+## Disclaimers
+
+- **Not affiliated with Apple.** Signer is not made, endorsed or supported by Apple. "Apple",
+  "iPhone", "Xcode" and related names are Apple's trademarks.
+- **Uses private Apple APIs.** Sign-in and the developer portal go through the same private
+  endpoints Xcode uses (via [isideload](https://github.com/nab138/isideload)). Apple can change or
+  block them at any time, and using them may go against Apple's terms. You use this at your own risk.
+- **Your Apple ID.** Your email and password are stored only in this device's Keychain and are sent
+  only to Apple. A secondary Apple ID is still strongly recommended. Apple can lock or flag
+  accounts for unusual sign-in activity.
+- **Third-party anisette servers.** Sign-in needs anisette data from a remote server
+  (default: `ani.iloader.app`). That server sees your device's anisette requests, not your password.
+  You can point the app at your own server.
+- **Certificates.** Apple limits how many development certificates an account can have. If the
+  limit is hit, Signer asks before revoking anything. Revoking a certificate immediately breaks
+  every app signed with it, including apps from Xcode or other sideloaders.
+- **p12 + mobileprovision export only works with a paid Apple Developer Program account.** Free
+  accounts can't create the wildcard App ID it needs, and free certificates expire every 7 days.
+  Anyone with the exported zip can sign apps as your team, so keep it private.
+- **Only sideload apps you have the right to use.** Don't use this to distribute pirated or
+  malicious apps.
+- **No warranty.** Provided as-is. The authors aren't responsible for lost data, revoked
+  certificates, locked accounts, or anything else that happens from using it.
+
 ## Layout
 
 | Path | What |
@@ -36,7 +64,7 @@ Runs the same Rust sign-in code the app uses (anisette provisioning + Apple's SR
 
 - [x] Step 1: project skeleton, Rust core loads in the app, logs flow Rust → Logs tab
 - [x] Step 2: Apple ID login (SRP + anisette + 2FA), Keychain-backed storage, auto sign-in on launch
-- [ ] Step 3: dev portal (cert, App IDs, profiles)
+- [x] Step 3: dev portal: certificate (stored key, reuse, revoke prompt), device registration from a pairing file, App ID usage, p12 + wildcard mobileprovision zip export (paid accounts)
 - [ ] Step 4: signing
 - [ ] Step 5: install over LocalDevVPN with a pairing file
 - [ ] Step 6: refresh
