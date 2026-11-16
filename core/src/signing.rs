@@ -48,6 +48,10 @@ pub struct SignOptions {
     pub remove_extensions: bool,
     /// Adds the increased-memory-limit capability (needs a paid team).
     pub increased_memory_limit: bool,
+    /// This device; registered on the team before signing so the profile
+    /// includes it. None when the UDID isn't known yet.
+    pub device_udid: Option<String>,
+    pub device_name: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -415,6 +419,16 @@ async fn sign_inner(
         (session.dev.clone(), session.team(team_id)?, session.info.email.clone())
     };
 
+    let mut dev = dev;
+    if let Some(udid) = options.device_udid.as_deref().filter(|u| !u.is_empty()) {
+        progress.update(0.01, "Registering this device".into());
+        use isideload::dev::developer_session::DevicesApi;
+        let name = options.device_name.clone().unwrap_or_else(|| "iPhone".into());
+        dev.ensure_device_registered(&team, &name, udid, None).await.map_err(CoreError::auth)?;
+    } else {
+        tracing::warn!("Device UDID unknown; signing without registering it (import a pairing file first)");
+    }
+
     let mut sideloader = Sideloader::<_, ExtensionsBehaviorCallbackBox>::new(
         dev,
         email,
@@ -514,6 +528,8 @@ mod tests {
             custom_name: Some("Renamed".into()),
             remove_extensions: false,
             increased_memory_limit: false,
+            device_udid: None,
+            device_name: None,
         };
         apply_options(&app, &options).unwrap();
 
@@ -534,7 +550,7 @@ mod tests {
         println!("repackaged: {} {} ext={}", info.name, info.bundle_id, info.extension_count);
         assert_eq!(info.bundle_id, "com.example.renamed");
 
-        apply_options(&app, &SignOptions { remove_extensions: true, custom_bundle_id: None, custom_name: None, increased_memory_limit: false }).unwrap();
+        apply_options(&app, &SignOptions { remove_extensions: true, custom_bundle_id: None, custom_name: None, increased_memory_limit: false, device_udid: None, device_name: None }).unwrap();
         let mut left = Vec::new();
         nested_bundles(&app, &mut left);
         assert!(left.is_empty(), "extensions left: {left:?}");

@@ -63,6 +63,12 @@ final class AppLibrary {
         save()
     }
 
+    func markInstalled(_ id: String) {
+        guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+        apps[index].installed = true
+        save()
+    }
+
     func remove(_ app: LibraryApp) {
         try? FileManager.default.removeItem(at: folder(for: app))
         apps.removeAll { $0.id == app.id }

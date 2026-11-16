@@ -8,6 +8,12 @@ import UIKit
 @Observable
 final class PortalModel {
     private(set) var udid: String?
+    private(set) var pairingKind: PairingKind?
+    /// Last successful connection through LocalDevVPN.
+    private(set) var device: DeviceInfo?
+    private(set) var isTestingConnection = false
+    private(set) var connectionError: String?
+    private(set) var vpnConnected = LocalDevVPN.isConnected()
     private(set) var certificate: StoredCertificate?
     private(set) var appIdUsage: AppIdUsage?
     private(set) var lastExport: SigningExport?
@@ -30,10 +36,13 @@ final class PortalModel {
     }
 
     private static let udidKey = "pairingUDID"
+    private static let kindKey = "pairingKind"
+    private static let deviceNameKey = "deviceName"
     private static let certificateKey = "certificate"
 
     init() {
         udid = UserDefaults.standard.string(forKey: Self.udidKey)
+        pairingKind = UserDefaults.standard.string(forKey: Self.kindKey).flatMap(PairingKind.init(storageKey:))
         if let data = UserDefaults.standard.data(forKey: Self.certificateKey) {
             certificate = try? JSONDecoder().decode(StoredCertificate.self, from: data)
         }
@@ -65,10 +74,60 @@ final class PortalModel {
             values.isExcludedFromBackup = true
             try dest.setResourceValues(values)
             udid = info.udid
+            pairingKind = info.kind
+            device = nil
+            connectionError = nil
             UserDefaults.standard.set(info.udid, forKey: Self.udidKey)
-            LogStore.shared.append(level: .info, target: "app", message: "Imported pairing file for \(info.udid)")
+            UserDefaults.standard.set(info.kind.storageKey, forKey: Self.kindKey)
+            LogStore.shared.append(level: .info, target: "app",
+                                   message: "Imported \(info.kind.label) pairing file\(info.udid.map { " for \($0)" } ?? "")")
         } catch {
             lastError = Self.message(for: error) ?? "Couldn't import the pairing file."
+        }
+    }
+
+    var hasPairingFile: Bool {
+        guard let url = try? Self.pairingFileURL else { return false }
+        return pairingKind != nil && FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// Best name to register this device under.
+    var deviceName: String {
+        device?.name ?? UserDefaults.standard.string(forKey: Self.deviceNameKey) ?? UIDevice.current.name
+    }
+
+    func refreshVPN() {
+        vpnConnected = LocalDevVPN.isConnected()
+    }
+
+    // MARK: Connection
+
+    /// Reaches this iPhone through LocalDevVPN; fills in the UDID for
+    /// RemotePairing-only files.
+    func testConnection() async {
+        guard !isTestingConnection else { return }
+        refreshVPN()
+        isTestingConnection = true
+        connectionError = nil
+        defer { isTestingConnection = false }
+        do {
+            let info = try await checkDevice(pairingPath: try Self.pairingFileURL.path)
+            remember(info)
+        } catch {
+            device = nil
+            connectionError = Self.message(for: error)
+        }
+    }
+
+    /// Stores what a successful connection told us about this device.
+    func remember(_ info: DeviceInfo) {
+        device = info
+        if udid != info.udid {
+            udid = info.udid
+            UserDefaults.standard.set(info.udid, forKey: Self.udidKey)
+        }
+        if let name = info.name {
+            UserDefaults.standard.set(name, forKey: Self.deviceNameKey)
         }
     }
 
@@ -89,14 +148,16 @@ final class PortalModel {
 
     func exportBundle(teamId: String, password: String) async {
         guard let udid else {
-            lastError = "Import a pairing file first so this device can be added to the profile."
+            lastError = pairingKind == .remotePairing
+                ? "Tap Test Connection first so Signer can read this iPhone's UDID from your JIT pairing file."
+                : "Import a pairing file first so this device can be added to the profile."
             return
         }
         lastExport = nil
         await run(.export) {
             let export = try await exportSigningBundle(
                 teamId: teamId,
-                deviceName: UIDevice.current.name,
+                deviceName: deviceName,
                 udid: udid,
                 p12Password: password,
                 handler: RevokeBridge(model: self))
@@ -184,5 +245,32 @@ private final class RevokeBridge: CertificateLimitHandler, @unchecked Sendable {
 
     func chooseCertificatesToRevoke(certificates: [PortalCertificate]) async -> [String] {
         await model.askWhichToRevoke(certificates)
+    }
+}
+
+extension PairingKind {
+    var label: String {
+        switch self {
+        case .lockdown: "lockdown"
+        case .remotePairing: "RemotePairing (JIT)"
+        case .combined: "iloader"
+        }
+    }
+
+    var storageKey: String {
+        switch self {
+        case .lockdown: "lockdown"
+        case .remotePairing: "remotePairing"
+        case .combined: "combined"
+        }
+    }
+
+    init?(storageKey: String) {
+        switch storageKey {
+        case "lockdown": self = .lockdown
+        case "remotePairing": self = .remotePairing
+        case "combined": self = .combined
+        default: return nil
+        }
     }
 }

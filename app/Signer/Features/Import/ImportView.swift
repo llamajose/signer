@@ -63,6 +63,7 @@ private struct SignOptionsForm: View {
     @Environment(AccountModel.self) private var account
     @Environment(PortalModel.self) private var portal
     @Environment(AppLibrary.self) private var library
+    @Environment(InstallModel.self) private var installer
 
     let info: IpaInfo
     let file: URL?
@@ -116,7 +117,7 @@ private struct SignOptionsForm: View {
                     }
                     .padding(.vertical, 4)
                 } else {
-                    Button("Sign") { sign() }
+                    Button(portal.hasPairingFile ? "Sign & Install" : "Sign") { sign() }
                         .frame(maxWidth: .infinity)
                         .fontWeight(.semibold)
                         .disabled(teamId == nil)
@@ -124,6 +125,10 @@ private struct SignOptionsForm: View {
             } footer: {
                 if teamId == nil {
                     Text("Sign in on the Account tab first.")
+                } else if !portal.hasPairingFile {
+                    Text("Import a pairing file on the Account tab to install straight to this iPhone.")
+                } else if !portal.vpnConnected {
+                    Text("Connect LocalDevVPN before installing.")
                 }
             }
         }
@@ -136,11 +141,16 @@ private struct SignOptionsForm: View {
             customBundleId: customBundleId.trimmed.nilIfEmpty,
             customName: customName.trimmed.nilIfEmpty,
             removeExtensions: removeExtensions,
-            increasedMemoryLimit: increasedMemory)
+            increasedMemoryLimit: increasedMemory,
+            deviceUdid: portal.udid,
+            deviceName: portal.deviceName)
         Task {
             await signer.sign(
                 info: info, file: file, teamId: teamId, options: options,
                 portal: portal, library: library)
+            if case .done(let app) = signer.state, portal.hasPairingFile {
+                await installer.install(app, library: library, portal: portal)
+            }
         }
     }
 }
@@ -191,16 +201,12 @@ private struct SignedResultView: View {
                 LabeledContent("Expires", value: app.expiresAt.formatted(date: .abbreviated, time: .omitted))
             }
 
+            InstallSection(app: app)
+
             Section {
-                Button {} label: {
-                    Label("Install", systemImage: "arrow.down.app")
-                }
-                .disabled(true)
                 ShareLink(item: library.signedIPAURL(for: app)) {
                     Label("Share Signed IPA", systemImage: "square.and.arrow.up")
                 }
-            } footer: {
-                Text("Installing on this device comes in the next update. For now you can share the signed IPA.")
             }
 
             Section {
@@ -211,6 +217,48 @@ private struct SignedResultView: View {
                 }
             }
         }
+    }
+}
+
+/// Install button + progress + errors for one library app. Used on the
+/// result screen; the Apps list has its own compact version.
+struct InstallSection: View {
+    @Environment(AppLibrary.self) private var library
+    @Environment(PortalModel.self) private var portal
+    @Environment(InstallModel.self) private var installer
+    let app: LibraryApp
+
+    private var current: LibraryApp { library.apps.first { $0.id == app.id } ?? app }
+
+    var body: some View {
+        Section {
+            if let progress = installer.progress[app.id] {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: Double(progress.fraction))
+                    Text(progress.stage + "…").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } else if current.installed {
+                Label("Installed on this iPhone", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Button("Reinstall") { install() }
+            } else {
+                Button { install() } label: {
+                    Label("Install", systemImage: "arrow.down.app")
+                }
+                .disabled(!portal.hasPairingFile)
+            }
+        } footer: {
+            if let error = installer.errors[app.id] {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            } else if !portal.hasPairingFile {
+                Text("Import a pairing file on the Account tab to install on this iPhone.")
+            }
+        }
+    }
+
+    private func install() {
+        Task { await installer.install(current, library: library, portal: portal) }
     }
 }
 

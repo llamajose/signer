@@ -13,12 +13,15 @@ crate-type = ["staticlib", "lib"]
 # keyring-storage is off: the app hands Rust its own storage (Keychain/app container) instead.
 isideload = { version = "0.5.2", default-features = false, features = ["install", "tokio-mt", "fs-storage"] }
 uniffi = { workspace = true }
-tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 thiserror = "2"
 async-trait = "0.1"
 rootcause = "0.12"
 plist = "1.8"
+# Same 0.1.x line isideload uses (unifies to one crate); extra features for the
+# LocalDevVPN loopback (tcp) and the RemotePairing tunnel (tunnel_tcp_stack).
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "tcp", "tunnel_tcp_stack", "remote_pairing", "rsd", "afc", "installation_proxy"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }

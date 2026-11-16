@@ -54,7 +54,9 @@ pub trait CertificateLimitHandler: Send + Sync {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PairingInfo {
-    pub udid: String,
+    /// None for RemotePairing-only files until the device is reached.
+    pub udid: Option<String>,
+    pub kind: crate::device::PairingKind,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -174,52 +176,19 @@ pub async fn ensure_certificate(
     .await
 }
 
-/// Reads the UDID out of a lockdown pairing file (iloader, idevice_pair,
-/// jitterbugpair). iloader's iOS 17.4+ files also carry RemotePairing keys;
-/// those are fine. RemotePairing-only files (StikDebug/Madeira JIT) have no
-/// UDID and can't be used for installs, so they get a specific error.
+/// Accepts lockdown (iloader/idevice_pair), RemotePairing (StikDebug/Madeira
+/// JIT) and iloader's combined files. RemotePairing-only files carry no UDID;
+/// it's read from the device on the first connection (check_device).
 #[uniffi::export]
 pub fn read_pairing_file(data: Vec<u8>) -> Result<PairingInfo, CoreError> {
-    let value = plist::Value::from_reader(std::io::Cursor::new(data)).map_err(|_| {
-        CoreError::internal("That file isn't a pairing file (it isn't a property list).")
-    })?;
-    let dict = value
-        .as_dictionary()
-        .ok_or_else(|| CoreError::internal("That file isn't a pairing file."))?;
-
-    let has = |key: &str| dict.contains_key(key);
-    let is_lockdown = has("HostID") && has("DeviceCertificate");
-    let is_remote_pairing = has("public_key") && has("private_key") && has("identifier");
-
-    if !is_lockdown {
-        if is_remote_pairing {
-            return Err(CoreError::internal(
-                "This is a RemotePairing (RPPairing) file, the kind StikDebug and Madeira use for JIT. \
-                 Signer needs the lockdown pairing file from iloader (select your device, then export the pairing file) \
-                 or idevice_pair.",
-            ));
-        }
-        let mut keys: Vec<&str> = dict.keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        keys.truncate(12);
-        return Err(CoreError::internal(format!(
-            "That file isn't a lockdown pairing file. Keys found: {}",
-            if keys.is_empty() { "none".to_string() } else { keys.join(", ") }
-        )));
+    let parsed = crate::device::classify(&data)?;
+    if parsed.kind != crate::device::PairingKind::RemotePairing && parsed.udid.is_none() {
+        return Err(CoreError::internal(
+            "This pairing file has no UDID. Export it again with iloader, which adds it.",
+        ));
     }
-
-    let udid = dict
-        .get("UDID")
-        .and_then(|v| v.as_string())
-        .filter(|u| !u.is_empty())
-        .ok_or_else(|| {
-            CoreError::internal("This pairing file has no UDID. Export it again with iloader, which adds it.")
-        })?;
-    tracing::info!(
-        "Pairing file OK (lockdown{})",
-        if is_remote_pairing { " + RemotePairing" } else { "" }
-    );
-    Ok(PairingInfo { udid: udid.to_string() })
+    tracing::info!("Pairing file OK ({:?})", parsed.kind);
+    Ok(PairingInfo { udid: parsed.udid, kind: parsed.kind })
 }
 
 /// Registers this device on the team (no-op if it already is).
@@ -375,6 +344,7 @@ pub async fn export_signing_bundle(
 #[cfg(test)]
 mod tests {
     use super::read_pairing_file;
+    use crate::device::PairingKind;
 
     fn plist_bytes(entries: &[(&str, plist::Value)]) -> Vec<u8> {
         let mut dict = plist::Dictionary::new();
@@ -387,17 +357,25 @@ mod tests {
     }
 
     #[test]
-    fn reads_udid() {
-        let data = plist_bytes(&[
-            ("HostID", "ABC".into()),
-            ("DeviceCertificate", plist::Value::Data(vec![1, 2, 3])),
-            ("UDID", "00008000-000A1B2C3D4E5F60".into()),
-        ]);
-        assert_eq!(read_pairing_file(data).unwrap().udid, "00008000-000A1B2C3D4E5F60");
+    fn lockdown_needs_udid() {
+        let data = plist_bytes(&[("HostID", "ABC".into()), ("DeviceCertificate", plist::Value::Data(vec![1]))]);
+        assert!(read_pairing_file(data).is_err());
     }
 
     #[test]
-    fn reads_udid_from_combined_iloader_file() {
+    fn accepts_remote_pairing_without_udid() {
+        let data = plist_bytes(&[
+            ("public_key", plist::Value::Data(vec![0; 32])),
+            ("private_key", plist::Value::Data(vec![0; 32])),
+            ("identifier", "madeira".into()),
+        ]);
+        let info = read_pairing_file(data).unwrap();
+        assert_eq!(info.kind, PairingKind::RemotePairing);
+        assert!(info.udid.is_none());
+    }
+
+    #[test]
+    fn reads_combined_udid() {
         let data = plist_bytes(&[
             ("HostID", "ABC".into()),
             ("DeviceCertificate", plist::Value::Data(vec![1, 2, 3])),
@@ -406,34 +384,8 @@ mod tests {
             ("private_key", plist::Value::Data(vec![0; 32])),
             ("identifier", "iloader-abc123".into()),
         ]);
-        assert_eq!(read_pairing_file(data).unwrap().udid, "00008000-000A1B2C3D4E5F60");
-    }
-
-    #[test]
-    fn explains_remote_pairing_only_file() {
-        let data = plist_bytes(&[
-            ("public_key", plist::Value::Data(vec![0; 32])),
-            ("private_key", plist::Value::Data(vec![0; 32])),
-            ("identifier", "madeira".into()),
-        ]);
-        let err = read_pairing_file(data).unwrap_err().to_string();
-        assert!(err.contains("RemotePairing"), "{err}");
-    }
-
-    #[test]
-    fn lists_keys_for_unknown_plist() {
-        let data = plist_bytes(&[("UDID", "x".into()), ("Foo", "y".into())]);
-        let err = read_pairing_file(data).unwrap_err().to_string();
-        assert!(err.contains("Foo") && err.contains("UDID"), "{err}");
-        assert!(read_pairing_file(b"not a plist".to_vec()).is_err());
-    }
-
-    #[test]
-    fn requires_udid() {
-        let data = plist_bytes(&[
-            ("HostID", "ABC".into()),
-            ("DeviceCertificate", plist::Value::Data(vec![1])),
-        ]);
-        assert!(read_pairing_file(data).is_err());
+        let info = read_pairing_file(data).unwrap();
+        assert_eq!(info.kind, PairingKind::Combined);
+        assert_eq!(info.udid.as_deref(), Some("00008000-000A1B2C3D4E5F60"));
     }
 }

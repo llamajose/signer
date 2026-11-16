@@ -1,0 +1,350 @@
+//! Talking to this iPhone through LocalDevVPN.
+//!
+//! LocalDevVPN loops traffic for 10.7.0.1 back to the device itself, so the app
+//! can reach its own lockdownd and remote-pairing services:
+//!
+//! * Lockdown pairing file (iloader, idevice_pair): TCP to 10.7.0.1:62078,
+//!   the way SideStore installs.
+//! * RemotePairing file (StikDebug/Madeira JIT, iOS 17.4+): TCP to
+//!   10.7.0.1:49152, pair-verify, TLS-PSK tunnel with a userspace TCP stack,
+//!   then RSD, the way Xcode and StikJIT reach iOS 17+ services.
+//!
+//! iloader's iOS 17.4+ files contain both; lockdown is tried first.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use idevice::pairing_file::PairingFile;
+use idevice::provider::TcpProvider;
+use idevice::remote_pairing::{RemotePairingClient, RpPairingFile, RpPairingSocket, connect_tls_psk_tunnel_native};
+use idevice::rsd::RsdHandshake;
+use idevice::tcp::handle::AdapterHandle;
+use isideload::util::device::IdeviceInfo;
+use plist::Value;
+
+use crate::portal::{join, spawn};
+use crate::signing::SignProgress;
+use crate::{CoreError, core};
+
+const DEVICE_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
+const REMOTE_PAIRING_PORT: u16 = 49152;
+const TIMEOUT: Duration = Duration::from_secs(12);
+const HOST_NAME: &str = "Signer";
+
+// ---------- types shared with Swift ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PairingKind {
+    /// Lockdown pairing record only.
+    Lockdown,
+    /// RemotePairing (JIT) keys only; UDID comes from the device on connect.
+    RemotePairing,
+    /// iloader's iOS 17.4+ export: both.
+    Combined,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeviceInfo {
+    pub udid: String,
+    pub name: Option<String>,
+    pub ios_version: Option<String>,
+    /// "LocalDevVPN loopback" or "RemotePairing tunnel".
+    pub transport: String,
+}
+
+// ---------- pairing file parsing ----------
+
+#[derive(Debug)]
+pub(crate) struct ParsedPairing {
+    pub(crate) kind: PairingKind,
+    pub(crate) udid: Option<String>,
+}
+
+pub(crate) fn classify(bytes: &[u8]) -> Result<ParsedPairing, CoreError> {
+    let value = Value::from_reader(std::io::Cursor::new(bytes))
+        .map_err(|_| CoreError::internal("That file isn't a pairing file (it isn't a property list)."))?;
+    let dict = value.as_dictionary().ok_or_else(|| CoreError::internal("That file isn't a pairing file."))?;
+    let has = |k: &str| dict.contains_key(k);
+    let lockdown = has("HostID") && has("DeviceCertificate");
+    let remote = has("public_key") && has("private_key") && has("identifier");
+    let kind = match (lockdown, remote) {
+        (true, true) => PairingKind::Combined,
+        (true, false) => PairingKind::Lockdown,
+        (false, true) => PairingKind::RemotePairing,
+        (false, false) => {
+            let mut keys: Vec<&str> = dict.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            keys.truncate(12);
+            return Err(CoreError::internal(format!(
+                "That file isn't a pairing file. Keys found: {}",
+                if keys.is_empty() { "none".into() } else { keys.join(", ") }
+            )));
+        }
+    };
+    let udid = dict
+        .get("UDID")
+        .and_then(Value::as_string)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string);
+    Ok(ParsedPairing { kind, udid })
+}
+
+// ---------- connections ----------
+
+enum Connection {
+    Lockdown(TcpProvider),
+    Tunnel { adapter: AdapterHandle, handshake: RsdHandshake },
+}
+
+fn unreachable_error(detail: impl std::fmt::Display) -> CoreError {
+    tracing::warn!("Device unreachable: {detail}");
+    CoreError::internal(
+        "Can't reach this iPhone. Open LocalDevVPN, tap Connect, make sure you're on Wi-Fi, then try again.",
+    )
+}
+
+async fn with_timeout<T, E: std::fmt::Display>(
+    what: &str,
+    fut: impl Future<Output = Result<T, E>>,
+) -> Result<T, CoreError> {
+    match tokio::time::timeout(TIMEOUT, fut).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(CoreError::internal(format!("{what}: {e}"))),
+        Err(_) => Err(unreachable_error(format!("{what} timed out"))),
+    }
+}
+
+async fn connect_lockdown(bytes: &[u8]) -> Result<(Connection, DeviceInfo), CoreError> {
+    let pairing = PairingFile::from_bytes(bytes)
+        .map_err(|e| CoreError::internal(format!("Pairing file can't be read: {e}")))?;
+    let provider = TcpProvider {
+        addr: IpAddr::V4(DEVICE_IP),
+        scope_id: None,
+        pairing_file: pairing,
+        label: HOST_NAME.to_string(),
+    };
+    let info = match tokio::time::timeout(TIMEOUT, IdeviceInfo::from_device(&provider)).await {
+        Ok(Ok(info)) => info,
+        Ok(Err(e)) => {
+            let text = e.to_string();
+            tracing::warn!("Lockdown connection failed: {text}");
+            if text.contains("onnection refused") || text.contains("unreachable") || text.contains("timed out") {
+                return Err(unreachable_error(text));
+            }
+            return Err(CoreError::internal(
+                "This iPhone rejected the pairing file. Export a fresh one from iloader and import it again.",
+            ));
+        }
+        Err(_) => return Err(unreachable_error("lockdown timed out")),
+    };
+    Ok((
+        Connection::Lockdown(provider),
+        DeviceInfo { udid: info.udid, name: Some(info.name), ios_version: None, transport: "LocalDevVPN loopback".into() },
+    ))
+}
+
+async fn connect_tunnel(bytes: &[u8]) -> Result<(Connection, DeviceInfo), CoreError> {
+    let mut pairing = RpPairingFile::from_bytes(bytes)
+        .map_err(|e| CoreError::internal(format!("RemotePairing file can't be read: {e}")))?;
+    let addr = SocketAddr::new(IpAddr::V4(DEVICE_IP), REMOTE_PAIRING_PORT);
+
+    let stream = match tokio::time::timeout(TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return Err(unreachable_error(e)),
+        Err(_) => return Err(unreachable_error("remote pairing connect timed out")),
+    };
+    let mut client = RemotePairingClient::new(RpPairingSocket::new(stream), HOST_NAME);
+    // A valid pairing file never needs a PIN; asking for one means the device
+    // forgot this pairing.
+    let verified = tokio::time::timeout(TIMEOUT, client.connect(&mut pairing, async || String::new())).await;
+    match verified {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::warn!("Pair-verify failed: {e}");
+            return Err(CoreError::internal(
+                "This iPhone no longer accepts that RemotePairing file. Pair again in StikDebug/Madeira (or use iloader's file) and import it again.",
+            ));
+        }
+        Err(_) => return Err(unreachable_error("pair-verify timed out")),
+    }
+
+    let tunnel_port = with_timeout("Opening tunnel", client.create_tcp_listener()).await?;
+    let tunnel_stream =
+        with_timeout("Connecting tunnel", tokio::net::TcpStream::connect(SocketAddr::new(addr.ip(), tunnel_port))).await?;
+    let tunnel =
+        with_timeout("Securing tunnel", connect_tls_psk_tunnel_native(tunnel_stream, client.encryption_key())).await?;
+
+    let client_ip: IpAddr = tunnel.info.client_address.parse().map_err(CoreError::internal)?;
+    let server_ip: IpAddr = tunnel.info.server_address.parse().map_err(CoreError::internal)?;
+    let mtu = tunnel.info.mtu as usize;
+    let rsd_port = tunnel.info.server_rsd_port;
+
+    let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(tunnel.into_inner()), client_ip, server_ip);
+    adapter.set_mss(mtu.min(8192) - 60);
+    let mut adapter = adapter.to_async_handle();
+    let rsd_stream = with_timeout("Reaching RSD", adapter.connect(rsd_port)).await?;
+    let handshake = with_timeout("RSD handshake", RsdHandshake::new(rsd_stream)).await?;
+
+    let prop = |k: &str| handshake.properties.get(k).and_then(Value::as_string).map(str::to_string);
+    let udid = prop("UniqueDeviceID")
+        .ok_or_else(|| CoreError::internal("The device didn't report its UDID over the tunnel."))?;
+    let info = DeviceInfo {
+        udid,
+        name: prop("DeviceName"),
+        ios_version: prop("OSVersion").or_else(|| prop("ProductVersion")),
+        transport: "RemotePairing tunnel".into(),
+    };
+    Ok((Connection::Tunnel { adapter, handshake }, info))
+}
+
+async fn connect(bytes: &[u8]) -> Result<(Connection, DeviceInfo), CoreError> {
+    match classify(bytes)?.kind {
+        PairingKind::Lockdown => connect_lockdown(bytes).await,
+        PairingKind::RemotePairing => connect_tunnel(bytes).await,
+        PairingKind::Combined => match connect_lockdown(bytes).await {
+            Ok(c) => Ok(c),
+            Err(e) => {
+                tracing::info!("Lockdown failed ({e}); trying the RemotePairing tunnel");
+                connect_tunnel(bytes).await
+            }
+        },
+    }
+}
+
+fn read_pairing(path: &str) -> Result<Vec<u8>, CoreError> {
+    std::fs::read(path).map_err(|_| CoreError::internal("Import a pairing file on the Account tab first."))
+}
+
+// ---------- exported API ----------
+
+/// Connects through LocalDevVPN and reports who answered. Also how a
+/// RemotePairing-only file learns this device's UDID.
+#[uniffi::export]
+pub async fn check_device(pairing_path: String) -> Result<DeviceInfo, CoreError> {
+    join(spawn(async move {
+        let bytes = read_pairing(&pairing_path)?;
+        let (_connection, info) = connect(&bytes).await?;
+        tracing::info!("Reached {} ({}) via {}", info.name.as_deref().unwrap_or("device"), info.udid, info.transport);
+        Ok(info)
+    })?)
+    .await
+}
+
+/// Installs a signed app from `apps/<id>/Payload/<app_dir_name>` onto this device.
+#[uniffi::export]
+pub async fn install_signed_app(
+    id: String,
+    app_dir_name: String,
+    pairing_path: String,
+    progress: Arc<dyn SignProgress>,
+) -> Result<DeviceInfo, CoreError> {
+    join(spawn(async move {
+        let app_dir = core()?.storage_dir.join("apps").join(&id).join("Payload").join(&app_dir_name);
+        if !app_dir.is_dir() {
+            return Err(CoreError::internal("The signed app is missing. Sign it again."));
+        }
+        let bytes = read_pairing(&pairing_path)?;
+        progress.update(0.0, "Connecting".into());
+        let (connection, info) = connect(&bytes).await?;
+        tracing::info!("Installing {app_dir_name} via {}", info.transport);
+
+        let cb_progress = progress.clone();
+        let report = move |pct: u64| {
+            let stage = if pct < 70 { "Uploading" } else { "Installing" };
+            cb_progress.update((pct as f32 / 100.0).min(1.0), stage.into());
+        };
+        let result = match connection {
+            Connection::Lockdown(provider) => {
+                isideload::sideload::install::install_app(&provider, &app_dir, report).await
+            }
+            Connection::Tunnel { mut adapter, mut handshake } => {
+                isideload::sideload::install::install_app_rsd(&mut adapter, &mut handshake, &app_dir, report).await
+            }
+        };
+        result.map_err(|e| {
+            let full = e.to_string();
+            tracing::error!("{}", full.trim());
+            CoreError::Internal { message: install_message(&full) }
+        })?;
+        progress.update(1.0, "Installed".into());
+        tracing::info!("Installed {app_dir_name}");
+        Ok(info)
+    })?)
+    .await
+}
+
+/// Turns installd's error text into something actionable.
+fn install_message(full: &str) -> String {
+    let lower = full.to_lowercase();
+    if lower.contains("applicationverificationfailed") || lower.contains("verification") {
+        "iOS rejected the app's signature. Make sure Developer Mode is on (Settings > Privacy & Security), then sign the app again.".into()
+    } else if lower.contains("maximum number of installed apps") || lower.contains("3 active") {
+        "Free Apple IDs can only have 3 sideloaded apps installed at once. Delete one and try again.".into()
+    } else if lower.contains("devicefamily") || lower.contains("minimum") {
+        "This app doesn't support this iPhone or iOS version.".into()
+    } else {
+        crate::root_cause_of(full)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plist_bytes(entries: &[(&str, Value)]) -> Vec<u8> {
+        let mut dict = plist::Dictionary::new();
+        for (k, v) in entries {
+            dict.insert(k.to_string(), v.clone());
+        }
+        let mut out = Vec::new();
+        Value::Dictionary(dict).to_writer_xml(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn classifies_formats() {
+        let lockdown = plist_bytes(&[
+            ("HostID", "H".into()),
+            ("DeviceCertificate", Value::Data(vec![1])),
+            ("UDID", "U1".into()),
+        ]);
+        let p = classify(&lockdown).unwrap();
+        assert_eq!(p.kind, PairingKind::Lockdown);
+        assert_eq!(p.udid.as_deref(), Some("U1"));
+
+        let rp = plist_bytes(&[
+            ("public_key", Value::Data(vec![0; 32])),
+            ("private_key", Value::Data(vec![0; 32])),
+            ("identifier", "madeira".into()),
+        ]);
+        let p = classify(&rp).unwrap();
+        assert_eq!(p.kind, PairingKind::RemotePairing);
+        assert!(p.udid.is_none());
+
+        let combined = plist_bytes(&[
+            ("HostID", "H".into()),
+            ("DeviceCertificate", Value::Data(vec![1])),
+            ("public_key", Value::Data(vec![0; 32])),
+            ("private_key", Value::Data(vec![0; 32])),
+            ("identifier", "iloader-x".into()),
+        ]);
+        assert_eq!(classify(&combined).unwrap().kind, PairingKind::Combined);
+
+        let junk = plist_bytes(&[("Foo", "bar".into())]);
+        assert!(classify(&junk).unwrap_err().to_string().contains("Foo"));
+        assert!(classify(b"nope").is_err());
+    }
+
+    #[test]
+    fn install_messages() {
+        assert!(install_message("ApplicationVerificationFailed").contains("Developer Mode"));
+        assert!(install_message("● x\n ● Some root problem\n").contains("Some root problem"));
+    }
+
+    #[tokio::test]
+    async fn missing_pairing_file_is_explained() {
+        let err = read_pairing("/nonexistent/pairing.plist").unwrap_err().to_string();
+        assert!(err.contains("Import a pairing file"));
+    }
+}

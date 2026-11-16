@@ -40,7 +40,7 @@ struct AccountView: View {
                         importingPairing = true
                     } label: {
                         LabeledContent {
-                            Text(portal.udid.map { "…" + $0.suffix(6) } ?? "Import")
+                            Text(pairingValue)
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label("Pairing file", systemImage: "link")
@@ -67,17 +67,36 @@ struct AccountView: View {
                     }
                     .disabled(account.account == nil)
                     LabeledContent {
-                        Text("Unknown").foregroundStyle(.secondary)
+                        Text(portal.vpnConnected ? "Connected" : "Not connected")
+                            .foregroundStyle(portal.vpnConnected ? .green : .secondary)
                     } label: {
                         Label("LocalDevVPN", systemImage: "network")
+                    }
+                    if portal.hasPairingFile {
+                        Button {
+                            Task { await portal.testConnection() }
+                        } label: {
+                            LabeledContent {
+                                if portal.isTestingConnection {
+                                    ProgressView()
+                                } else if let device = portal.device {
+                                    Text(device.transport).foregroundStyle(.green)
+                                }
+                            } label: {
+                                Label("Test Connection", systemImage: "bolt.horizontal")
+                            }
+                        }
+                        .disabled(portal.isTestingConnection)
                     }
                 } header: {
                     Text("Signing")
                 } footer: {
-                    if let error = portal.lastError {
+                    if let error = portal.lastError ?? portal.connectionError {
                         Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    } else if let device = portal.device {
+                        Text("Reached \(device.name ?? "this iPhone")\(device.iosVersion.map { " (iOS \($0))" } ?? "") via \(device.transport).")
                     } else {
-                        Text("The pairing file comes from iloader or idevice_pair on a computer. It identifies this device to Apple and is used later to install apps.")
+                        Text("Use iloader's pairing file, or the RemotePairing (JIT) file from StikDebug/Madeira. Connect LocalDevVPN to install apps.")
                     }
                 }
 
@@ -100,6 +119,14 @@ struct AccountView: View {
             ) { result in
                 if case .success(let url) = result { portal.importPairingFile(from: url) }
             }
+            .onAppear { portal.refreshVPN() }
+            .task {
+                // Keep the VPN status fresh while this screen is open.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(3))
+                    portal.refreshVPN()
+                }
+            }
             .task(id: teamId) {
                 if let teamId { await portal.refreshUsage(teamId: teamId) }
             }
@@ -108,6 +135,12 @@ struct AccountView: View {
 }
 
 extension AccountView {
+    var pairingValue: String {
+        guard let kind = portal.pairingKind else { return "Import" }
+        if let udid = portal.udid { return "…" + udid.suffix(6) }
+        return kind == .remotePairing ? "JIT · test to read UDID" : "Imported"
+    }
+
     static let pairingTypes: [UTType] = {
         var types: [UTType] = [.propertyList, .xml, .data]
         if let pairing = UTType(filenameExtension: "mobiledevicepairing") { types.insert(pairing, at: 0) }

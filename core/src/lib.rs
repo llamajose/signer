@@ -11,6 +11,7 @@ use tokio::runtime::Runtime;
 use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, Layer};
 
 mod auth;
+mod device;
 mod devportal;
 mod logging;
 mod portal;
@@ -21,6 +22,7 @@ pub use auth::{
     AccountInfo, TeamInfo, TrustedPhone, TwoFactorAction, TwoFactorHandler, TwoFactorMethod,
     TwoFactorPrompt, current_account, default_anisette_url, sign_in, sign_out,
 };
+pub use device::{DeviceInfo, PairingKind, check_device, install_signed_app};
 pub use devportal::{
     PortalAppGroup, PortalAppId, PortalCertificateDetail, PortalDevice, PortalFeature, PortalProfile,
     PortalSnapshot, fetch_portal, portal_add_app_id, portal_add_device, portal_delete_app_id,
@@ -71,6 +73,10 @@ impl CoreError {
 
 /// rootcause renders each context as a line starting with "●"; the last one
 /// is the root cause. Falls back to the whole text.
+pub(crate) fn root_cause_of(rendered: &str) -> String {
+    root_cause(rendered)
+}
+
 fn root_cause(rendered: &str) -> String {
     rendered
         .lines()
