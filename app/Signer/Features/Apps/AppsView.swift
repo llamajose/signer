@@ -7,6 +7,7 @@ struct AppsView: View {
     @Environment(PortalModel.self) private var portal
     @Environment(InstallModel.self) private var installer
     @Environment(RefreshModel.self) private var refresher
+    @Environment(SourcesModel.self) private var sources
 
     private var isReady: Bool {
         account.account != nil && portal.hasPairingFile && portal.udid != nil && portal.vpnConnected
@@ -52,8 +53,19 @@ struct AppsView: View {
                                     Button("Refresh", systemImage: "arrow.clockwise") { refresh(app) }
                                         .tint(.green)
                                         .disabled(busy(app))
+                                    if sources.availableUpdate(for: app) != nil {
+                                        Button("Update", systemImage: "arrow.down.circle") { update(app) }
+                                            .tint(.indigo)
+                                            .disabled(busy(app))
+                                    }
                                 }
                                 .contextMenu {
+                                    if let update = sources.availableUpdate(for: app) {
+                                        Button("Update to \(update.version.version)", systemImage: "arrow.down.circle") {
+                                            self.update(app)
+                                        }
+                                        .disabled(busy(app))
+                                    }
                                     Button("Refresh", systemImage: "arrow.clockwise") { refresh(app) }
                                         .disabled(busy(app))
                                     Button(app.installed ? "Reinstall" : "Install", systemImage: "arrow.down.app") {
@@ -88,6 +100,7 @@ struct AppsView: View {
             }
             .animation(.default, value: refresher.lastSummary)
             .onAppear { portal.refreshVPN() }
+            .task { await sources.refreshAll(force: false) }
             .task {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(3))
@@ -105,8 +118,12 @@ struct AppsView: View {
         Task { await refresher.refresh(app) }
     }
 
+    private func update(_ app: LibraryApp) {
+        Task { await sources.update(app) }
+    }
+
     private func busy(_ app: LibraryApp) -> Bool {
-        installer.isInstalling(app) || refresher.isRefreshing(app)
+        installer.isInstalling(app) || refresher.isRefreshing(app) || sources.isUpdating(app)
     }
 }
 
@@ -240,9 +257,11 @@ private struct AppRow: View {
     @Environment(AppLibrary.self) private var library
     @Environment(InstallModel.self) private var installer
     @Environment(RefreshModel.self) private var refresher
+    @Environment(SourcesModel.self) private var sources
     let app: LibraryApp
 
     private var activity: (Float, String)? {
+        if let fraction = sources.downloads[app.id] { return (Float(fraction), "Downloading update") }
         if let p = refresher.progress[app.id] { return (p.fraction, "Refreshing: " + p.stage) }
         if let p = installer.progress[app.id] { return (p.fraction, p.stage) }
         return nil
@@ -256,6 +275,9 @@ private struct AppRow: View {
                     Text(app.name).font(.headline).lineLimit(1)
                     if let version = app.version {
                         Text(version).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let update = sources.availableUpdate(for: app) {
+                        Badge(text: "Update \(update.version.version)", color: .accentColor)
                     }
                 }
                 Text(app.bundleId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -283,7 +305,7 @@ private struct AppRow: View {
                                 .accessibilityLabel("Has tweaks")
                         }
                     }
-                    if let error = refresher.errors[app.id] ?? installer.errors[app.id] {
+                    if let error = refresher.errors[app.id] ?? installer.errors[app.id] ?? sources.downloadErrors[app.id] {
                         Text(error).font(.caption2).foregroundStyle(.red).lineLimit(3)
                     }
                 }

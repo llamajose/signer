@@ -4,6 +4,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(AccountModel.self) private var account
     @Environment(PortalModel.self) private var portal
+    @Environment(SourcesModel.self) private var sources
 
     var body: some View {
         @Bindable var model = model
@@ -11,6 +12,10 @@ struct RootView: View {
             AppsView()
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
                 .tag(AppModel.Tab.apps)
+                .badge(sources.updateCount)
+            SourcesView()
+                .tabItem { Label("Sources", systemImage: "tray.full") }
+                .tag(AppModel.Tab.sources)
             ImportView()
                 .tabItem { Label("Import", systemImage: "square.and.arrow.down") }
                 .tag(AppModel.Tab.import)
@@ -54,5 +59,6 @@ struct RootView: View {
         .environment(services.devPortal)
         .environment(services.installer)
         .environment(services.refresher)
+        .environment(services.sources)
         .environment(LogStore.shared)
 }

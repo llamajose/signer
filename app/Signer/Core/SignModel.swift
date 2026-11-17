@@ -15,6 +15,12 @@ final class SignModel {
     }
 
     private(set) var state: State = .idle
+    /// Settings to open the Customize screen with (from a source's permissions).
+    var preset: Customization?
+    /// Options the source turned on, shown on the Customize screen.
+    private(set) var presetTurnedOn: [String] = []
+    /// Where the IPA being signed came from.
+    private(set) var pendingSource: LibraryApp.SourceLink?
 
     var isBusy: Bool {
         switch state {
@@ -26,6 +32,7 @@ final class SignModel {
     /// Copies the picked/opened IPA into our temp inbox, then reads its info.
     func load(_ url: URL) async {
         guard !isBusy else { return }
+        clearPreset()
         state = .inspecting
         do {
             let local = try Self.copyToInbox(url)
@@ -36,6 +43,35 @@ final class SignModel {
         } catch {
             state = .failed(PortalModel.message(for: error) ?? "Couldn't open that IPA.")
         }
+    }
+
+    /// Opens an IPA downloaded from a source (already in the inbox).
+    func loadFromSource(_ file: URL, preset: Customization, turnedOn: [String], source: LibraryApp.SourceLink) async {
+        guard !isBusy else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        if case .ready(_, let old) = state { try? FileManager.default.removeItem(at: old) }
+        state = .inspecting
+        do {
+            let info = try await Task.detached(priority: .userInitiated) {
+                try inspectIpa(path: file.path)
+            }.value
+            self.preset = preset
+            presetTurnedOn = turnedOn
+            pendingSource = source
+            state = .ready(info, file)
+        } catch {
+            clearPreset()
+            try? FileManager.default.removeItem(at: file)
+            state = .failed(PortalModel.message(for: error) ?? "Couldn't open the downloaded IPA.")
+        }
+    }
+
+    private func clearPreset() {
+        preset = nil
+        presetTurnedOn = []
+        pendingSource = nil
     }
 
     func sign(
@@ -65,8 +101,10 @@ final class SignModel {
                     customName: options.customName,
                     removeExtensions: options.removeExtensions,
                     increasedMemoryLimit: options.increasedMemoryLimit),
-                customization: customization)
+                customization: customization,
+                source: pendingSource)
             library.add(app)
+            clearPreset()
             // Tweaks were copied next to the app; drop the inbox copies.
             for tweak in customization.tweaks {
                 try? FileManager.default.removeItem(at: URL(fileURLWithPath: tweak.path).deletingLastPathComponent())
@@ -84,6 +122,7 @@ final class SignModel {
 
     func reset() {
         if case .ready(_, let file) = state { try? FileManager.default.removeItem(at: file) }
+        clearPreset()
         state = .idle
     }
 

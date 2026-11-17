@@ -20,8 +20,14 @@ struct SignerApp: App {
                 .environment(services.devPortal)
                 .environment(services.installer)
                 .environment(services.refresher)
+                .environment(services.sources)
                 .environment(LogStore.shared)
                 .onOpenURL { url in
+                    // signer://source?url=… adds a source
+                    if url.scheme?.lowercased() == "signer" {
+                        Task { await services.sources.handle(url) }
+                        return
+                    }
                     // "Open in Signer" / share sheet with an .ipa
                     guard url.pathExtension.lowercased() == "ipa" else { return }
                     services.model.selectedTab = .import

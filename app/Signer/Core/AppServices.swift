@@ -14,9 +14,11 @@ final class AppServices {
     let devPortal = DevPortalModel()
     let installer = InstallModel()
     let refresher: RefreshModel
+    let sources: SourcesModel
 
     private init() {
         refresher = RefreshModel(account: account, portal: portal, library: library, installer: installer)
+        sources = SourcesModel(model: model, library: library, signer: signer, refresher: refresher)
     }
 
     /// Starts the core and restores the saved session if needed.

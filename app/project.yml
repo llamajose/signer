@@ -31,6 +31,10 @@ targets:
           - processing
         BGTaskSchedulerPermittedIdentifiers:
           - com.llamajose.signer.refresh
+        CFBundleURLTypes:
+          - CFBundleURLName: com.llamajose.signer
+            CFBundleURLSchemes:
+              - signer
         CFBundleDocumentTypes:
           - CFBundleTypeName: iOS App
             LSHandlerRank: Alternate

@@ -146,6 +146,16 @@ private struct SignOptionsForm: View {
                 AppHeader(info: info, customIcon: iconImage, customName: custom.customName.trimmed.nilIfEmpty)
             }
 
+            if let source = signer.pendingSource {
+                Section {
+                    Label("From \(source.sourceName)", systemImage: "tray.full")
+                } footer: {
+                    if !signer.presetTurnedOn.isEmpty {
+                        Text("Turned on because the app asks for it: \(signer.presetTurnedOn.joined(separator: ", ")).")
+                    }
+                }
+            }
+
             iconSection
             identitySection
             compatibilitySection
@@ -167,6 +177,12 @@ private struct SignOptionsForm: View {
             signSection
         }
         .disabled(isSigning)
+        .onAppear {
+            if file != nil, let preset = signer.preset {
+                custom = preset
+                signer.preset = nil
+            }
+        }
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
             Task {

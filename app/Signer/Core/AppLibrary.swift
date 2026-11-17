@@ -25,6 +25,14 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     /// Full customization for refreshing; nil for apps signed before it existed.
     var customization: Customization?
     var installed: Bool = false
+    /// The source this app was downloaded from, if any.
+    var source: SourceLink?
+
+    struct SourceLink: Codable, Hashable {
+        var sourceURL: URL
+        var sourceName: String
+        var bundleIdentifier: String
+    }
 
     var daysLeft: Int {
         Int((expiresAt.timeIntervalSinceNow / 86_400).rounded(.up))
@@ -85,6 +93,13 @@ final class AppLibrary {
         apps[index].hasIcon = signed.hasIcon
         apps[index].signedAt = .now
         apps[index].installed = false
+        save()
+    }
+
+    /// Changes one app's stored record.
+    func update(_ id: String, _ change: (inout LibraryApp) -> Void) {
+        guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+        change(&apps[index])
         save()
     }
 

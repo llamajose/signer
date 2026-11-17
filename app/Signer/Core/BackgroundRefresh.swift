@@ -21,6 +21,7 @@ enum BackgroundRefresh {
             schedule() // queue the next one first
             let work = Task { @MainActor in
                 let summary = await AppServices.shared.refresher.runUnattended(withinDays: 3)
+                await AppServices.shared.sources.checkForUpdates(notify: true)
                 task.setTaskCompleted(success: summary.failed == 0)
             }
             task.expirationHandler = { work.cancel() }
