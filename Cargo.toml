@@ -7,3 +7,8 @@ uniffi = "0.32"
 
 [profile.release]
 lto = "thin"
+
+# Patched copy of apple-codesign-quick (LGPL-2.1-or-later): signs extensionless
+# Mach-O libraries/executables too. See vendor/apple-codesign-quick/src/bundle.rs.
+[patch.crates-io]
+apple-codesign-quick = { path = "vendor/apple-codesign-quick" }
