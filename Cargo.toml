@@ -12,3 +12,5 @@ lto = "thin"
 # Mach-O libraries/executables too. See vendor/apple-codesign-quick/src/bundle.rs.
 [patch.crates-io]
 apple-codesign-quick = { path = "vendor/apple-codesign-quick" }
+# Patched copy of isideload (MIT): also handles app extensions in Extensions/.
+isideload = { path = "vendor/isideload" }
