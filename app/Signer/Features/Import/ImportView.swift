@@ -241,7 +241,10 @@ private struct SignOptionsForm: View {
     private var compatibilitySection: some View {
         Section {
             if info.extensionCount > 0 {
-                Toggle("Remove extensions", isOn: $custom.removeExtensions)
+                Picker("App extensions", selection: $custom.extensionMode) {
+                    ForEach(Customization.ExtensionMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
             }
             Toggle("Show in Files app", isOn: $custom.fileSharing)
             Toggle("Allow all devices", isOn: $custom.allowAllDevices)
@@ -251,10 +254,22 @@ private struct SignOptionsForm: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if info.extensionCount > 0 {
-                    Text("\(info.extensionCount) extension\(info.extensionCount == 1 ? "" : "s") (widgets, share sheets, Watch app). Each uses an extra App ID; free accounts get 10 a week.")
+                    Text(extensionFooter)
                 }
                 Text("Show in Files exposes the app's Documents folder. Allow all devices removes iPhone/iPad-only and hardware restrictions. Lowering the minimum iOS only helps if the app doesn't really need newer APIs.")
             }
+        }
+    }
+
+    private var extensionFooter: String {
+        let count = "\(info.extensionCount) extension\(info.extensionCount == 1 ? "" : "s") (widgets, share sheets, Watch app)."
+        switch custom.extensionMode {
+        case .keep:
+            return count + " Each gets its own App ID, so everything works; free accounts get 10 App IDs a week."
+        case .keepSharedAppId:
+            return count + " Kept, but signed with the main app's App ID, so no extra App IDs are used. Extensions that need their own entitlements (some widgets, notification or share extensions) may not work."
+        case .remove:
+            return count + " Removed. The app itself still works; its widgets and extensions won't."
         }
     }
 

@@ -20,10 +20,33 @@ struct Customization: Codable, Hashable {
     var plistEdits: [PlistEditDraft] = []
     var tweaks: [TweakFile] = []
     var hasCustomIcon = false
+    /// Optional so settings saved before this option existed still decode.
+    var shareMainAppId: Bool?
+
+    enum ExtensionMode: Hashable, CaseIterable, Identifiable {
+        case keep, keepSharedAppId, remove
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .keep: "Keep"
+            case .keepSharedAppId: "Keep, use main App ID"
+            case .remove: "Remove"
+            }
+        }
+    }
+
+    var extensionMode: ExtensionMode {
+        get { removeExtensions ? .remove : (shareMainAppId == true ? .keepSharedAppId : .keep) }
+        set {
+            removeExtensions = newValue == .remove
+            shareMainAppId = newValue == .keepSharedAppId
+        }
+    }
 
     var changedCount: Int {
         [customName, customBundleId, customVersion, customBuild, minimumOS].filter { !$0.trimmed.isEmpty }.count
-            + [removeExtensions, fileSharing, allowAllDevices, promotion, gameMode,
+            + [removeExtensions, shareMainAppId == true, fileSharing, allowAllDevices, promotion, gameMode,
                increasedMemoryLimit, extendedVirtualAddressing, hasCustomIcon].filter { $0 }.count
             + plistEdits.count + tweaks.count
     }
@@ -46,7 +69,8 @@ struct Customization: Codable, Hashable {
             gameMode: gameMode,
             extendedVirtualAddressing: extendedVirtualAddressing,
             plistEdits: plistEdits.compactMap(\.edit),
-            tweakPaths: tweaks.map(\.path))
+            tweakPaths: tweaks.map(\.path),
+            shareMainAppId: !removeExtensions && shareMainAppId == true)
     }
 }
 

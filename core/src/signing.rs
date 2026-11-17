@@ -93,6 +93,10 @@ pub struct SignOptions {
     pub plist_edits: Vec<PlistEdit>,
     /// .dylib / .deb / .zip files or .framework folders to inject.
     pub tweak_paths: Vec<String>,
+    /// Keep extensions but sign them with the main app's App ID and profile
+    /// instead of registering one App ID per extension (saves free-account
+    /// App IDs; extensions that need their own entitlements may not work).
+    pub share_main_app_id: bool,
 }
 
 impl SignOptions {
@@ -116,6 +120,7 @@ impl SignOptions {
             extended_virtual_addressing: false,
             plist_edits: Vec::new(),
             tweak_paths: Vec::new(),
+            share_main_app_id: false,
         }
     }
 }
@@ -814,6 +819,10 @@ async fn sign_inner(
         tracing::warn!("Device UDID unknown; signing without registering it (import a pairing file first)");
     }
 
+    if options.share_main_app_id && !options.remove_extensions {
+        tracing::info!("Extensions kept, sharing the main app's App ID and profile");
+    }
+
     let mut sideloader = Sideloader::<_, ExtensionsBehaviorCallbackBox>::new(
         dev,
         email,
@@ -821,7 +830,11 @@ async fn sign_inner(
         MaxCertsBehavior::Prompt(cert_prompt(cert_handler)),
         MACHINE_NAME.to_string(),
         Box::new(ForeignStorage(core()?.secure_store.clone())),
-        ExtensionsBehaviorSelection::Fixed(ExtensionsBehavior::RegisterAll),
+        ExtensionsBehaviorSelection::Fixed(if options.share_main_app_id {
+            ExtensionsBehavior::ReuseMain
+        } else {
+            ExtensionsBehavior::RegisterAll
+        }),
         false,
     );
 
