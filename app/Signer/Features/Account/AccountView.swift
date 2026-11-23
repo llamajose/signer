@@ -24,7 +24,7 @@ struct AccountView: View {
                         AnisetteSettingsView()
                     } label: {
                         LabeledContent {
-                            Text(URL(string: account.anisetteURL)?.host() ?? account.anisetteURL)
+                            Text(account.anisette.name(for: account.anisetteURL))
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label("Anisette server", systemImage: "server.rack")

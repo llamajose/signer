@@ -421,3 +421,145 @@ mod tests {
         assert!(is_macho(&bin));
     }
 }
+
+
+// ---------- embedded entitlements ----------
+
+const LC_CODE_SIGNATURE: u32 = 0x1d;
+const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
+const CSMAGIC_EMBEDDED_ENTITLEMENTS: u32 = 0xfade_7171;
+const CSSLOT_ENTITLEMENTS: u32 = 5;
+const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+
+fn be32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn le32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// Discards exactly `n` bytes from a stream.
+fn skip<R: std::io::Read>(r: &mut R, n: u64) -> Option<()> {
+    let copied = std::io::copy(&mut std::io::Read::take(&mut *r, n), &mut std::io::sink()).ok()?;
+    (copied == n).then_some(())
+}
+
+/// Entitlement keys embedded in a Mach-O's code signature (values that are
+/// `false` are left out). Streams the file, so a zip entry can be read without
+/// unpacking it: only the header, load commands and signature are kept.
+/// Returns None for unsigned files and files signed without entitlements.
+pub fn embedded_entitlements<R: std::io::Read>(mut r: R) -> Option<Vec<String>> {
+    let mut pos: u64 = 0;
+    let mut head = [0u8; 8];
+    r.read_exact(&mut head).ok()?;
+    pos += 8;
+
+    // Fat file: jump to the arm64 slice (or the first one).
+    let mut slice_off: u64 = 0;
+    let fat = be32(&head, 0)?;
+    if fat == FAT_MAGIC || fat == FAT_MAGIC_64 {
+        let count = be32(&head, 4)? as usize;
+        if count == 0 || count > 16 {
+            return None;
+        }
+        let entry = if fat == FAT_MAGIC_64 { 32 } else { 20 };
+        let mut table = vec![0u8; count * entry];
+        r.read_exact(&mut table).ok()?;
+        pos += table.len() as u64;
+        let mut chosen = None;
+        for i in 0..count {
+            let e = &table[i * entry..];
+            let cpu = be32(e, 0)?;
+            let off = if entry == 32 {
+                u64::from_be_bytes(e.get(8..16)?.try_into().ok()?)
+            } else {
+                be32(e, 8)? as u64
+            };
+            if chosen.is_none() || cpu == CPU_TYPE_ARM64 {
+                chosen = Some(off);
+            }
+            if cpu == CPU_TYPE_ARM64 {
+                break;
+            }
+        }
+        slice_off = chosen?;
+        skip(&mut r, slice_off.checked_sub(pos)?)?;
+        pos = slice_off;
+        r.read_exact(&mut head).ok()?;
+        pos += 8;
+    }
+
+    let header_len = match le32(&head, 0)? {
+        MH_MAGIC_64 => 32,
+        MH_MAGIC => 28,
+        _ => return None,
+    };
+    let mut rest = vec![0u8; header_len - 8];
+    r.read_exact(&mut rest).ok()?;
+    pos += rest.len() as u64;
+    let ncmds = le32(&rest, 8)? as usize; // header offset 16
+    let sizeofcmds = le32(&rest, 12)? as usize; // header offset 20
+    if sizeofcmds > 8 << 20 {
+        return None;
+    }
+    let mut cmds = vec![0u8; sizeofcmds];
+    r.read_exact(&mut cmds).ok()?;
+    pos += sizeofcmds as u64;
+
+    let mut signature = None;
+    let mut at = 0usize;
+    for _ in 0..ncmds {
+        let cmd = le32(&cmds, at)?;
+        let size = le32(&cmds, at + 4)? as usize;
+        if cmd == LC_CODE_SIGNATURE {
+            signature = Some((le32(&cmds, at + 8)? as u64, le32(&cmds, at + 12)? as usize));
+            break;
+        }
+        if size < 8 {
+            return None;
+        }
+        at += size;
+    }
+    let (dataoff, datasize) = signature?;
+    if datasize > 32 << 20 {
+        return None;
+    }
+    skip(&mut r, (slice_off + dataoff).checked_sub(pos)?)?;
+    let mut blob = vec![0u8; datasize];
+    r.read_exact(&mut blob).ok()?;
+
+    if be32(&blob, 0)? != CSMAGIC_EMBEDDED_SIGNATURE {
+        return None;
+    }
+    let count = be32(&blob, 8)? as usize;
+    for i in 0..count.min(64) {
+        let kind = be32(&blob, 12 + i * 8)?;
+        let offset = be32(&blob, 16 + i * 8)? as usize;
+        if kind != CSSLOT_ENTITLEMENTS || be32(&blob, offset)? != CSMAGIC_EMBEDDED_ENTITLEMENTS {
+            continue;
+        }
+        let length = be32(&blob, offset + 4)? as usize;
+        let xml = blob.get(offset + 8..offset + length)?;
+        let dict = plist::Value::from_reader_xml(xml).ok()?.into_dictionary()?;
+        return Some(
+            dict.into_iter()
+                .filter(|(_, v)| !matches!(v, plist::Value::Boolean(false)))
+                .map(|(k, _)| k)
+                .collect(),
+        );
+    }
+    None
+}
+
+#[cfg(test)]
+mod entitlement_tests {
+    /// Run with SIGNER_TEST_BINARY=/path/to/Mach-O cargo test -- --nocapture --ignored
+    #[test]
+    #[ignore]
+    fn reads_entitlements_from_file() {
+        let path = std::env::var("SIGNER_TEST_BINARY").expect("set SIGNER_TEST_BINARY");
+        let file = std::fs::File::open(path).unwrap();
+        println!("{:?}", super::embedded_entitlements(std::io::BufReader::new(file)));
+    }
+}

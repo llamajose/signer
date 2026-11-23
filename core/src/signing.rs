@@ -39,6 +39,9 @@ pub struct IpaInfo {
     pub size_bytes: u64,
     /// May be Apple's "CgBI" PNG variant; UIImage decodes it.
     pub icon_png: Option<Vec<u8>>,
+    /// Entitlements embedded in the app's and its extensions' signatures
+    /// (empty for unsigned apps). Used to turn on matching capabilities.
+    pub requested_entitlements: Vec<String>,
 }
 
 /// One generated icon PNG, e.g. "SignerIcon60x60@3x.png" or
@@ -245,7 +248,7 @@ pub fn inspect_ipa(path: String) -> Result<IpaInfo, CoreError> {
     let app_folder = prefix.trim_start_matches("Payload/").trim_end_matches('/');
     let name = display_name(&info).unwrap_or_else(|| app_folder.trim_end_matches(".app").to_string());
 
-    let extension_count = zip
+    let nested_plists = zip
         .file_names()
         .filter(|n| {
             let rest = &n[n.find(&prefix).map(|i| i + prefix.len()).unwrap_or(n.len())..];
@@ -256,7 +259,35 @@ pub fn inspect_ipa(path: String) -> Result<IpaInfo, CoreError> {
                     if EXTENSION_DIRS.contains(&dir) && (ext.ends_with(".appex") || ext.ends_with(".app"))
             )
         })
-        .count() as u32;
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let extension_count = nested_plists.len() as u32;
+
+    // Executables to scan: the app's own, then each extension's.
+    let main_exec = string(&info, "CFBundleExecutable")
+        .unwrap_or_else(|| app_folder.trim_end_matches(".app").to_string());
+    let mut executables = vec![format!("{prefix}{main_exec}")];
+    for plist_name in &nested_plists {
+        let exec = read_entry(&mut zip, plist_name)
+            .and_then(|b| Value::from_reader(std::io::Cursor::new(b)).ok())
+            .and_then(Value::into_dictionary)
+            .and_then(|d| string(&d, "CFBundleExecutable"));
+        if let Some(exec) = exec {
+            executables.push(format!("{}{exec}", plist_name.trim_end_matches("Info.plist")));
+        }
+    }
+    let mut requested = std::collections::BTreeSet::new();
+    for exec in &executables {
+        if let Ok(entry) = zip.by_name(exec)
+            && let Some(keys) = crate::macho::embedded_entitlements(std::io::BufReader::new(entry))
+        {
+            requested.extend(keys);
+        }
+    }
+    let requested_entitlements: Vec<String> = requested.into_iter().collect();
+    if !requested_entitlements.is_empty() {
+        tracing::info!("{name} asks for: {}", requested_entitlements.join(", "));
+    }
 
     let bases = icon_names(&info);
     let icon_name = zip
@@ -277,6 +308,7 @@ pub fn inspect_ipa(path: String) -> Result<IpaInfo, CoreError> {
         extension_count,
         size_bytes,
         icon_png,
+        requested_entitlements,
     })
 }
 

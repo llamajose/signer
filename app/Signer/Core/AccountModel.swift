@@ -22,11 +22,18 @@ final class AccountModel {
         didSet { UserDefaults.standard.set(anisetteURL, forKey: Self.anisetteKey) }
     }
 
+    /// Server list, health checks and automatic fallback.
+    @ObservationIgnored let anisette = AnisetteServers()
+
     @ObservationIgnored private let credentials = KeychainStore(service: "com.llamajose.signer.credentials")
     private static let anisetteKey = "anisetteURL"
 
     init() {
         anisetteURL = UserDefaults.standard.string(forKey: Self.anisetteKey) ?? defaultAnisetteUrl()
+        // A server typed in before the list existed becomes a custom entry.
+        if !anisette.servers.contains(where: { AnisetteServers.same($0.url, anisetteURL) }) {
+            anisette.addCustom(anisetteURL)
+        }
     }
 
     var isSigningIn: Bool {
@@ -45,6 +52,14 @@ final class AccountModel {
         guard !isSigningIn else { return }
         state = .signingIn
         lastError = nil
+        if anisette.autoFallback,
+           let working = await anisette.workingServer(preferring: anisetteURL),
+           !AnisetteServers.same(working, anisetteURL) {
+            LogStore.shared.append(
+                level: .warn, target: "app",
+                message: "Anisette server \(anisette.name(for: anisetteURL)) isn't answering; switched to \(anisette.name(for: working))")
+            anisetteURL = working
+        }
         do {
             let info = try await Signer.signIn(
                 email: email, password: password,

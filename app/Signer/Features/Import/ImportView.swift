@@ -136,6 +136,9 @@ private struct SignOptionsForm: View {
     @State private var pickingIconFile = false
     @State private var pickingTweaks = false
     @State private var tweakError: String?
+    @State private var appliedDefaults = false
+    /// Options turned on because the app's own entitlements ask for them.
+    @State private var detected: [String] = []
 
     private var teamId: String? { account.account?.teams.first?.teamId }
     private var isSigning: Bool { progress != nil }
@@ -146,12 +149,18 @@ private struct SignOptionsForm: View {
                 AppHeader(info: info, customIcon: iconImage, customName: custom.customName.trimmed.nilIfEmpty)
             }
 
-            if let source = signer.pendingSource {
+            if signer.pendingSource != nil || !detected.isEmpty {
                 Section {
-                    Label("From \(source.sourceName)", systemImage: "tray.full")
+                    if let source = signer.pendingSource {
+                        Label("From \(source.sourceName)", systemImage: "tray.full")
+                    }
+                    if !detected.isEmpty {
+                        Label("Detected in the app's entitlements", systemImage: "wand.and.stars")
+                    }
                 } footer: {
-                    if !signer.presetTurnedOn.isEmpty {
-                        Text("Turned on because the app asks for it: \(signer.presetTurnedOn.joined(separator: ", ")).")
+                    let turnedOn = signer.presetTurnedOn + detected
+                    if !turnedOn.isEmpty {
+                        Text("Turned on automatically: \(turnedOn.joined(separator: ", ")). You can switch them off below.")
                     }
                 }
             }
@@ -178,9 +187,22 @@ private struct SignOptionsForm: View {
         }
         .disabled(isSigning)
         .onAppear {
-            if file != nil, let preset = signer.preset {
+            // Runs once per imported IPA (onAppear fires again when coming back
+            // from the plist editor).
+            guard file != nil, !appliedDefaults else { return }
+            appliedDefaults = true
+            if let preset = signer.preset {
                 custom = preset
                 signer.preset = nil
+            }
+            let requested = Set(info.requestedEntitlements)
+            if requested.contains(SourceApp.increasedMemory), !custom.increasedMemoryLimit {
+                custom.increasedMemoryLimit = true
+                detected.append("Increased memory limit")
+            }
+            if requested.contains(SourceApp.extendedVA), !custom.extendedVirtualAddressing {
+                custom.extendedVirtualAddressing = true
+                detected.append("Extended virtual addressing")
             }
         }
         .onChange(of: photoItem) { _, item in

@@ -97,5 +97,7 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Step 7: UI: app icon + violet accent, Liquid Glass cards on iOS 26+ (material fallback), setup checklist, Apps summary card with Refresh All, Import drop zone (drag & drop on iPad), status dots + App ID usage bar, real device name over the tunnel
 - [x] Sources: AltStore/SideStore sources (add by URL, altdirect link or `signer://source?url=`), browse/search apps, one-tap Get with capabilities from `appPermissions` turned on automatically (increased memory, EVA), update badges + one-tap update that keeps tweaks/icon/settings, background update notifications
 - [x] Signs extensionless Mach-O files (e.g. Reynard's `Frameworks/XUL`) via a patched, vendored `apple-codesign-quick` (LGPL-2.1-or-later)
+- [x] Anisette server list: SideStore's public list + custom servers, health check with latency, automatic switch to a working server at sign-in
+- [x] Entitlement scan: reads the entitlements embedded in the app and its extensions on import and turns on increased memory / EVA automatically
 
 Uses private Apple developer APIs via isideload. Use at your own risk.
