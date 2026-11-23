@@ -19,7 +19,7 @@ struct ImportView: View {
                 case .ready(let info, let file):
                     SignOptionsForm(info: info, file: file, progress: nil)
                 case .signing(let info, let fraction, let stage):
-                    SignOptionsForm(info: info, file: nil, progress: (fraction, stage))
+                    SigningProgressView(info: info, fraction: fraction, stage: stage)
                 case .done(let app):
                     SignedResultView(app: app)
                 case .failed(let message):
@@ -501,6 +501,7 @@ private struct AppHeader: View {
 
 private struct SignedResultView: View {
     @Environment(SignModel.self) private var signer
+    @Environment(InstallModel.self) private var installer
     @Environment(AppLibrary.self) private var library
     @Environment(AppModel.self) private var model
     let app: LibraryApp
@@ -523,6 +524,7 @@ private struct SignedResultView: View {
             }
 
             InstallSection(app: app)
+                .keepAwakeWhileInstalling(installer.progress[app.id] != nil)
 
             Section {
                 ShareLink(item: library.signedIPAURL(for: app)) {
@@ -580,6 +582,63 @@ struct InstallSection: View {
 
     private func install() {
         Task { await installer.install(current, library: library, portal: portal) }
+    }
+}
+
+extension InstallSection {
+    /// Keeps the phone from locking mid-install (big apps take a while).
+    func keepAwakeWhileInstalling(_ installing: Bool) -> some View {
+        onChange(of: installing, initial: true) { _, busy in
+            UIApplication.shared.isIdleTimerDisabled = busy
+        }
+    }
+}
+
+// MARK: - Signing progress
+
+/// Full-screen progress while signing, so it's always visible (the options form
+/// used to be disabled during signing, which also blocked scrolling to the bar).
+private struct SigningProgressView: View {
+    let info: IpaInfo
+    let fraction: Float
+    let stage: String
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            AppIconView(image: info.iconPng.flatMap { UIImage(data: $0) }, size: 96)
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+            VStack(spacing: 4) {
+                Text("Signing \(info.name)").font(.title2.weight(.semibold))
+                Text(info.bundleId).font(.footnote).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 8) {
+                ProgressView(value: Double(fraction))
+                    .progressViewStyle(.linear)
+                    .tint(.accentColor)
+                HStack {
+                    Text(stage + "…")
+                    Spacer()
+                    Text("\(Int((fraction * 100).rounded()))%").monospacedDigit()
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .glassCard()
+            .padding(.horizontal)
+            .animation(.easeInOut(duration: 0.25), value: fraction)
+            Label("Keep Signer open until it finishes. The screen stays awake meanwhile.",
+                  systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            Spacer()
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 }
 
