@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SignerApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let services = AppServices.shared
     @Environment(\.scenePhase) private var scenePhase
 

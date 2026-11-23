@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import Observation
+import UIKit
+import UserNotifications
 
 /// AltStore/SideStore sources: the list, their apps, downloads, and updates
 /// for library apps that a source also offers.
@@ -16,9 +18,24 @@ final class SourcesModel {
     private(set) var sources: [URL: AltSource] = [:]
     private(set) var errors: [URL: String] = [:]
     private(set) var loading: Set<URL> = []
-    /// Download progress, keyed by SourceApp.id (new installs) or LibraryApp.id (updates).
-    private(set) var downloads: [String: Double] = [:]
     private(set) var downloadErrors: [String: String] = [:]
+    /// Background downloads (keep going when Signer is in the background).
+    @ObservationIgnored let queue = DownloadQueue()
+
+    /// Progress of running downloads, keyed by SourceApp.id (new installs)
+    /// or LibraryApp.id (updates).
+    var downloads: [String: Double] {
+        var result: [String: Double] = [:]
+        for job in queue.jobs where job.state == .downloading {
+            result[job.key] = queue.fraction(job)
+        }
+        return result
+    }
+
+    /// A finished download waiting to be signed, for an app or library app.
+    func readyJob(forKey key: String) -> DownloadJob? {
+        queue.jobs.first { $0.key == key && $0.state == .ready }
+    }
     /// Set when a signer:// link added a source, so the Sources tab can open it.
     var openRequest: URL?
     /// Error from the last signer:// link, shown as an alert.
@@ -36,6 +53,8 @@ final class SourcesModel {
         self.signer = signer
         self.refresher = refresher
         load()
+        queue.onReady = { [weak self] job in self?.downloadReady(job) }
+        queue.onFailed = { [weak self] job, message in self?.downloadFailed(job, message) }
     }
 
     // MARK: Queries
@@ -123,54 +142,43 @@ final class SourcesModel {
 
     // MARK: Install + update
 
-    /// Downloads a version and opens it on the Import tab with the source's
-    /// requested capabilities already turned on.
+    /// Starts a background download; when it finishes the IPA opens on the
+    /// Import tab with the source's requested capabilities already on.
     func get(_ app: SourceApp, version: SourceVersion) async {
-        guard downloads[app.id] == nil, !signer.isBusy else { return }
-        downloadErrors[app.id] = nil
-        downloads[app.id] = 0
-        defer { downloads[app.id] = nil }
-        do {
-            let file = try await Downloader.download(version.downloadURL) { [weak self] fraction in
-                Task { @MainActor in
-                    if self?.downloads[app.id] != nil { self?.downloads[app.id] = fraction }
-                }
-            }
-            let base = libraryApp(for: app)?.customization ?? Customization()
-            let (preset, turnedOn) = app.preset(from: base)
-            let link = LibraryApp.SourceLink(sourceURL: app.sourceURL, sourceName: app.sourceName,
-                                             bundleIdentifier: app.bundleIdentifier)
-            model.selectedTab = .import
-            await signer.loadFromSource(file, preset: preset, turnedOn: turnedOn, source: link)
-        } catch {
-            downloadErrors[app.id] = "Download failed: \(error.localizedDescription)"
+        if let ready = readyJob(forKey: app.id), ready.version == version.version {
+            await process(jobID: ready.id)
+            return
         }
+        downloadErrors[app.id] = nil
+        queue.start(DownloadJob(
+            id: UUID().uuidString, kind: .get, key: app.id, appName: app.name, version: version.version,
+            sourceURL: app.sourceURL, bundleIdentifier: app.bundleIdentifier,
+            downloadURL: version.downloadURL, iconURL: app.iconURL, expectedBytes: version.size))
     }
 
     func isUpdating(_ app: LibraryApp) -> Bool { downloads[app.id] != nil }
 
-    /// Downloads the newest version, swaps it in as the app's original IPA, and
-    /// re-signs + reinstalls it with the app's saved settings (tweaks and icon included).
+    /// Downloads the newest version in the background; when it's done it
+    /// replaces the app's original IPA and re-signs + reinstalls it with the
+    /// app's saved settings (tweaks and icon included).
     @discardableResult
     func update(_ app: LibraryApp) async -> Bool {
+        if let ready = readyJob(forKey: app.id) {
+            await process(jobID: ready.id)
+            return true
+        }
         guard let (sourceApp, version) = availableUpdate(for: app),
               downloads[app.id] == nil, !refresher.isRefreshing(app) else { return false }
         downloadErrors[app.id] = nil
-        downloads[app.id] = 0
-        let file: URL
-        do {
-            file = try await Downloader.download(version.downloadURL) { [weak self] fraction in
-                Task { @MainActor in
-                    if self?.downloads[app.id] != nil { self?.downloads[app.id] = fraction }
-                }
-            }
-        } catch {
-            downloads[app.id] = nil
-            downloadErrors[app.id] = "Download failed: \(error.localizedDescription)"
-            return false
-        }
-        downloads[app.id] = nil
+        queue.start(DownloadJob(
+            id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: version.version,
+            sourceURL: sourceApp.sourceURL, bundleIdentifier: sourceApp.bundleIdentifier,
+            downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size))
+        return true
+    }
 
+    /// Swaps a downloaded update in as the original IPA, re-signs and reinstalls.
+    private func finishUpdate(_ app: LibraryApp, file: URL, sourceApp: SourceApp?, version: String) async {
         let fm = FileManager.default
         let folder = library.folder(for: app)
         let original = folder.appendingPathComponent("original.ipa")
@@ -185,31 +193,105 @@ final class SourcesModel {
                 try? fm.moveItem(at: previous, to: original)
             }
             downloadErrors[app.id] = "Couldn't replace the app: \(error.localizedDescription)"
-            return false
+            return
         }
 
-        let (custom, turnedOn) = sourceApp.preset(from: app.customization ?? Customization(legacy: app.options))
+        let saved = app.customization ?? Customization(legacy: app.options)
+        let (custom, turnedOn) = sourceApp?.preset(from: saved) ?? (saved, [])
         library.update(app.id) {
             $0.customization = custom
-            $0.source = LibraryApp.SourceLink(sourceURL: sourceApp.sourceURL, sourceName: sourceApp.sourceName,
-                                              bundleIdentifier: sourceApp.bundleIdentifier)
+            if let sourceApp {
+                $0.source = LibraryApp.SourceLink(sourceURL: sourceApp.sourceURL, sourceName: sourceApp.sourceName,
+                                                  bundleIdentifier: sourceApp.bundleIdentifier)
+            }
         }
         if !turnedOn.isEmpty {
             LogStore.shared.append(level: .info, target: "sources",
                                    message: "\(app.name): turned on \(turnedOn.joined(separator: ", ")) for the update")
         }
         let current = library.apps.first { $0.id == app.id } ?? app
-        let ok = await refresher.refresh(current)
+        await refresher.refresh(current)
         let resigned = (library.apps.first { $0.id == app.id }?.signedAt ?? app.signedAt) != app.signedAt
         if resigned {
             try? fm.removeItem(at: previous)
-            LogStore.shared.append(level: .info, target: "sources", message: "Updated \(app.name) to \(version.version)")
+            LogStore.shared.append(level: .info, target: "sources", message: "Updated \(app.name) to \(version)")
         } else {
             // Signing failed: put the old IPA back so refresh keeps working.
             try? fm.removeItem(at: original)
             try? fm.moveItem(at: previous, to: original)
         }
-        return ok
+    }
+
+    // MARK: Finished downloads
+
+    private func downloadReady(_ job: DownloadJob) {
+        if UIApplication.shared.applicationState == .active {
+            Task { await process(jobID: job.id) }
+        } else {
+            notify(job.kind == .get ? "\(job.appName) \(job.version) is ready to sign" : "\(job.appName) \(job.version) is ready to install",
+                   body: "Tap to continue in Signer.", jobID: job.id)
+        }
+    }
+
+    private func downloadFailed(_ job: DownloadJob, _ message: String) {
+        downloadErrors[job.key] = "Download failed: \(message)"
+        LogStore.shared.append(level: .warn, target: "sources", message: "\(job.appName) download failed: \(message)")
+        if UIApplication.shared.applicationState != .active {
+            notify("\(job.appName) download failed", body: message, jobID: nil)
+        }
+    }
+
+    /// Continues a finished download: opens Customize (get) or re-signs and
+    /// reinstalls (update). Needs Signer in the foreground.
+    func process(jobID: String) async {
+        // Opened from a notification: give the app a moment to become active.
+        for _ in 0..<30 where UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard UIApplication.shared.applicationState == .active,
+              let job = queue.job(jobID), job.state == .ready else { return }
+        let sourceApp = allApps.first {
+            $0.sourceURL == job.sourceURL
+                && $0.bundleIdentifier.caseInsensitiveCompare(job.bundleIdentifier) == .orderedSame
+        }
+
+        switch job.kind {
+        case .get:
+            guard !signer.isBusy else {
+                model.selectedTab = .sources // stays in Downloads as ready
+                return
+            }
+            guard let (job, file) = queue.take(jobID) else { return }
+            let existing = library.apps.first {
+                $0.originalBundleId.caseInsensitiveCompare(job.bundleIdentifier) == .orderedSame
+            }
+            let base = existing?.customization ?? Customization()
+            let (preset, turnedOn) = sourceApp?.preset(from: base) ?? (base, [])
+            let link = LibraryApp.SourceLink(
+                sourceURL: job.sourceURL,
+                sourceName: sourceApp?.sourceName ?? sources[job.sourceURL]?.name ?? "Source",
+                bundleIdentifier: job.bundleIdentifier)
+            model.selectedTab = .import
+            await signer.loadFromSource(file, preset: preset, turnedOn: turnedOn, source: link)
+        case .update:
+            guard let app = library.apps.first(where: { $0.id == job.key }) else {
+                queue.remove(jobID) // the app was removed from the library
+                return
+            }
+            guard !refresher.isRefreshing(app), let (job, file) = queue.take(jobID) else { return }
+            model.selectedTab = .apps
+            await finishUpdate(app, file: file, sourceApp: sourceApp, version: job.version)
+        }
+    }
+
+    private func notify(_ title: String, body: String, jobID: String?) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        if let jobID { content.userInfo = ["downloadJob": jobID] }
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: jobID ?? UUID().uuidString, content: content, trigger: nil))
     }
 
     // MARK: Update checks
@@ -317,46 +399,5 @@ final class SourcesModel {
     private func save() {
         guard let data = try? JSONEncoder().encode(urls) else { return }
         try? data.write(to: Self.listURL, options: .atomic)
-    }
-}
-
-/// URLSession download with progress, moved into Signer's inbox.
-enum Downloader {
-    private final class Box: @unchecked Sendable {
-        var observation: NSKeyValueObservation?
-    }
-
-    static func download(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let inbox = FileManager.default.temporaryDirectory.appendingPathComponent("SignerInbox", isDirectory: true)
-        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-        let destination = inbox.appendingPathComponent(UUID().uuidString + ".ipa")
-        let box = Box()
-        defer { box.observation?.invalidate() }
-        return try await withCheckedThrowingContinuation { continuation in
-            let task = URLSession.shared.downloadTask(with: url) { temp, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    continuation.resume(throwing: SourceError.http(http.statusCode))
-                    return
-                }
-                guard let temp else {
-                    continuation.resume(throwing: URLError(.badServerResponse))
-                    return
-                }
-                do {
-                    try FileManager.default.moveItem(at: temp, to: destination)
-                    continuation.resume(returning: destination)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-            box.observation = task.progress.observe(\.fractionCompleted) { value, _ in
-                progress(value.fractionCompleted)
-            }
-            task.resume()
-        }
     }
 }

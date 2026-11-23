@@ -138,7 +138,7 @@ struct SourceAppDetailView: View {
             } header: {
                 Text("Versions")
             } footer: {
-                Text("Tap Get on any version to sign that one instead.")
+                Text("Tap Get on any version to sign that one instead. Downloads continue in the background.")
             }
         }
         .navigationTitle(app.name)
@@ -179,6 +179,14 @@ struct SourceAppDetailView: View {
             ProgressView(value: fraction) {
                 Text("Downloading… \(Int(fraction * 100))%").font(.caption).foregroundStyle(.secondary)
             }
+        } else if let ready = sources.readyJob(forKey: app.id) ?? installed.flatMap({ sources.readyJob(forKey: $0.id) }) {
+            Button {
+                Task { await sources.process(jobID: ready.id) }
+            } label: {
+                Text(ready.kind == .get ? "Sign \(ready.version)" : "Install \(ready.version)").foregroundStyle(.white)
+            }
+            .prominentGlassButton()
+            .disabled(signer.isBusy)
         } else if let installed, let progress = refresher.progress[installed.id] {
             ProgressView(value: Double(progress.fraction)) {
                 Text(progress.stage + "…").font(.caption).foregroundStyle(.secondary)
@@ -202,7 +210,6 @@ struct SourceAppDetailView: View {
                 Text("Get").frame(minWidth: 60).foregroundStyle(.white)
             }
             .prominentGlassButton()
-            .disabled(signer.isBusy)
         }
     }
 }
@@ -227,7 +234,7 @@ private struct VersionRow: View {
                 Button("Get") { Task { await sources.get(app, version: version) } }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(signer.isBusy || sources.downloads[app.id] != nil)
+                    .disabled(sources.downloads[app.id] != nil)
             }
             if let notes = version.notes {
                 Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(4)

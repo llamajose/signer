@@ -27,6 +27,24 @@ struct SourcesView: View {
         @Bindable var sources = sources
         NavigationStack(path: $path) {
             List {
+                if !sources.queue.jobs.isEmpty {
+                    Section {
+                        ForEach(sources.queue.jobs) { job in
+                            DownloadRow(job: job)
+                                .swipeActions {
+                                    Button(job.state == .downloading ? "Cancel" : "Remove", systemImage: "xmark",
+                                           role: .destructive) {
+                                        sources.queue.remove(job.id)
+                                    }
+                                }
+                        }
+                    } header: {
+                        Text("Downloads")
+                    } footer: {
+                        Text("Downloads continue in the background. Signing and installing need Signer open.")
+                    }
+                }
+
                 if search.trimmed.isEmpty {
                     Section {
                         ForEach(sources.urls, id: \.self) { url in
@@ -193,6 +211,58 @@ struct SourceAppRow: View {
                 Badge(text: "In Library", color: .secondary)
             }
         }
+    }
+}
+
+private struct DownloadRow: View {
+    @Environment(SourcesModel.self) private var sources
+    let job: DownloadJob
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RemoteIcon(url: job.iconURL, size: 40)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(job.appName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(job.version).font(.caption).foregroundStyle(.secondary)
+                    if job.kind == .update { Badge(text: "Update", color: .accentColor) }
+                }
+                switch job.state {
+                case .downloading:
+                    ProgressView(value: sources.queue.fraction(job))
+                    Text(sizeText).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                case .ready:
+                    Text(job.kind == .get ? "Downloaded, ready to sign" : "Downloaded, ready to install")
+                        .font(.caption).foregroundStyle(.green)
+                case .failed(let message):
+                    Text(message).font(.caption).foregroundStyle(.red).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+            switch job.state {
+            case .downloading:
+                EmptyView()
+            case .ready:
+                Button(job.kind == .get ? "Sign" : "Install") {
+                    Task { await sources.process(jobID: job.id) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            case .failed:
+                Button("Retry") { sources.queue.retry(job.id) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var sizeText: String {
+        let written = sources.queue.bytes[job.id]?.written ?? 0
+        let expected = sources.queue.bytes[job.id].map(\.expected).flatMap { $0 > 0 ? $0 : nil } ?? job.expectedBytes
+        let done = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
+        guard let expected else { return done }
+        return "\(done) of \(ByteCountFormatter.string(fromByteCount: expected, countStyle: .file))"
     }
 }
 
