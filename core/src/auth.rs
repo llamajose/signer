@@ -11,7 +11,7 @@ use isideload::auth::apple_account::{
 use isideload::dev::developer_session::{DeveloperSession, DeveloperTeam, TeamsApi};
 use tokio::sync::Mutex;
 
-use crate::storage::ForeignStorage;
+use crate::storage::ScopedStorage;
 use crate::{CoreError, core};
 
 // ---------- types shared with Swift ----------
@@ -96,12 +96,17 @@ impl Session {
 
 pub(crate) static SESSION: LazyLock<Mutex<Option<Session>>> = LazyLock::new(|| Mutex::new(None));
 
-/// Client info iloader currently sends; anisette servers don't report one yet.
+/// Identity sent to Apple with every GrandSlam request.
+///
+/// Since 2026-11-19 gsa.apple.com answers 503 to any client info containing
+/// `<macOS;` (iloader#1203, AltStore#1875); Apple's own frameworks still say
+/// `Mac OS X`. It must be a current macOS (10.12.6 makes Apple accept a 2FA
+/// code and then ask again), and the User-Agent has to match it.
 fn client_info_override() -> AnisetteClientInfo {
     AnisetteClientInfo {
-        client_info: "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        client_info: "<MacBookAir10,1> <Mac OS X;27.3;26C5035r> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
             .to_string(),
-        user_agent: "akd/1.0 CFNetwork/811.5.4".to_string(),
+        user_agent: "akd/1.0 CFNetwork/3896.300.31 Darwin/27.3.0".to_string(),
     }
 }
 
@@ -176,7 +181,7 @@ async fn sign_in_inner(
     let provider = RemoteV3AnisetteProvider::default()
         .map_err(|e| CoreError::internal(format!("anisette setup failed: {e}")))?
         .set_serial_number("0".to_string())
-        .set_storage(Box::new(ForeignStorage(store)))
+        .set_storage(Box::new(ScopedStorage::anisette(store, &anisette_url)))
         .set_client_info_override(Some(client_info_override()))
         .set_url(&anisette_url);
 

@@ -37,3 +37,47 @@ impl SideloadingStorage for ForeignStorage {
         Ok(())
     }
 }
+
+/// Anisette state kept per server. Servers can't use each other's
+/// provisioning, so trying another server used to wipe the state Apple already
+/// trusts for the usual one (and trigger 2FA on the way back). The default
+/// server keeps the original, unprefixed keys.
+pub(crate) struct ScopedStorage {
+    inner: ForeignStorage,
+    prefix: String,
+}
+
+impl ScopedStorage {
+    pub(crate) fn anisette(store: Arc<dyn SecureStore>, server_url: &str) -> Self {
+        let default = isideload::anisette::remote_v3::DEFAULT_ANISETTE_V3_URL;
+        let normalized = server_url.trim().trim_end_matches('/').to_lowercase();
+        let prefix = if normalized == default.trim_end_matches('/').to_lowercase() {
+            String::new()
+        } else {
+            let host = normalized
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .to_string();
+            format!("anisette@{host}/")
+        };
+        Self { inner: ForeignStorage(store), prefix }
+    }
+
+    fn key(&self, key: &str) -> String {
+        format!("{}{key}", self.prefix)
+    }
+}
+
+impl SideloadingStorage for ScopedStorage {
+    fn store(&self, key: &str, value: &str) -> Result<(), Report> {
+        self.inner.store(&self.key(key), value)
+    }
+
+    fn retrieve(&self, key: &str) -> Result<Option<String>, Report> {
+        self.inner.retrieve(&self.key(key))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Report> {
+        self.inner.delete(&self.key(key))
+    }
+}
