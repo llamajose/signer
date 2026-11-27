@@ -5,7 +5,7 @@ import UIKit
 /// One IPA download from a source: either a new app (`get`) or an update for
 /// a library app. Persisted so downloads survive Signer being closed by iOS.
 struct DownloadJob: Codable, Identifiable, Hashable {
-    enum Kind: String, Codable { case get, update }
+    enum Kind: String, Codable { case get, update, link }
     enum State: Codable, Hashable {
         case downloading
         case ready
@@ -14,7 +14,8 @@ struct DownloadJob: Codable, Identifiable, Hashable {
 
     let id: String
     let kind: Kind
-    /// SourceApp.id for `get`, LibraryApp.id for `update`; UI progress key.
+    /// SourceApp.id for `get`, LibraryApp.id for `update`, "link:<url>" for
+    /// a pasted link; UI progress key.
     let key: String
     let appName: String
     let version: String

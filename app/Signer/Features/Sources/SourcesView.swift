@@ -214,25 +214,26 @@ struct SourceAppRow: View {
     }
 }
 
-private struct DownloadRow: View {
+struct DownloadRow: View {
     @Environment(SourcesModel.self) private var sources
     let job: DownloadJob
 
     var body: some View {
         HStack(spacing: 12) {
-            RemoteIcon(url: job.iconURL, size: 40)
+            RemoteIcon(url: job.iconURL, size: 40, placeholder: job.kind == .link ? "link" : "app.dashed")
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(job.appName).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(job.version).font(.caption).foregroundStyle(.secondary)
                     if job.kind == .update { Badge(text: "Update", color: .accentColor) }
+                    if job.kind == .link { Badge(text: "Link", color: .secondary) }
                 }
                 switch job.state {
                 case .downloading:
                     ProgressView(value: sources.queue.fraction(job))
                     Text(sizeText).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 case .ready:
-                    Text(job.kind == .get ? "Downloaded, ready to sign" : "Downloaded, ready to install")
+                    Text(job.kind == .update ? "Downloaded, ready to install" : "Downloaded, ready to sign")
                         .font(.caption).foregroundStyle(.green)
                 case .failed(let message):
                     Text(message).font(.caption).foregroundStyle(.red).lineLimit(2)
@@ -243,7 +244,7 @@ private struct DownloadRow: View {
             case .downloading:
                 EmptyView()
             case .ready:
-                Button(job.kind == .get ? "Sign" : "Install") {
+                Button(job.kind == .update ? "Install" : "Sign") {
                     Task { await sources.process(jobID: job.id) }
                 }
                 .buttonStyle(.borderedProminent)

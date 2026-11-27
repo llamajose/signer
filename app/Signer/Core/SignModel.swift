@@ -68,6 +68,24 @@ final class SignModel {
         }
     }
 
+    /// Opens an IPA downloaded from a link (already in Signer's storage).
+    func loadDownloaded(_ file: URL) async {
+        guard !isBusy else { return }
+        if case .ready(_, let old) = state { try? FileManager.default.removeItem(at: old) }
+        clearPreset()
+        state = .inspecting
+        do {
+            let info = try await Task.detached(priority: .userInitiated) {
+                try inspectIpa(path: file.path)
+            }.value
+            state = .ready(info, file)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            state = .failed(PortalModel.message(for: error)
+                ?? "The downloaded file isn't an IPA. Make sure the link downloads the .ipa directly.")
+        }
+    }
+
     private func clearPreset() {
         preset = nil
         presetTurnedOn = []

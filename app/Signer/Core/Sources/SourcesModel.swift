@@ -158,6 +158,44 @@ final class SourcesModel {
 
     func isUpdating(_ app: LibraryApp) -> Bool { downloads[app.id] != nil }
 
+    /// Downloads an IPA from any direct link in the background; when it's done
+    /// it opens on the Import tab like a picked file.
+    @discardableResult
+    func download(link text: String) throws -> DownloadJob {
+        let url = try Self.ipaLink(text)
+        var name = url.deletingPathExtension().lastPathComponent.removingPercentEncoding
+            ?? url.deletingPathExtension().lastPathComponent
+        if name.isEmpty || name == "/" { name = url.host() ?? "IPA" }
+        let key = "link:" + url.absoluteString
+        return queue.start(DownloadJob(
+            id: UUID().uuidString, kind: .link, key: key, appName: name, version: url.host() ?? "",
+            sourceURL: url, bundleIdentifier: "", downloadURL: url, iconURL: nil, expectedBytes: nil))
+    }
+
+    /// Accepts http(s) links; turns share links that point at a web page into
+    /// direct downloads where the host supports it.
+    static func ipaLink(_ text: String) throws -> URL {
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "https://" + text }
+        guard var components = URLComponents(string: text),
+              let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = components.host?.lowercased(), !host.isEmpty else {
+            throw LinkError.invalid
+        }
+        if host.hasSuffix("dropbox.com") {
+            var items = (components.queryItems ?? []).filter { $0.name != "dl" }
+            items.append(URLQueryItem(name: "dl", value: "1"))
+            components.queryItems = items
+        }
+        guard let url = components.url else { throw LinkError.invalid }
+        return url
+    }
+
+    enum LinkError: LocalizedError {
+        case invalid
+        var errorDescription: String? { "That isn't a valid http(s) link." }
+    }
+
     /// Downloads the newest version in the background; when it's done it
     /// replaces the app's original IPA and re-signs + reinstalls it with the
     /// app's saved settings (tweaks and icon included).
@@ -228,8 +266,12 @@ final class SourcesModel {
         if UIApplication.shared.applicationState == .active {
             Task { await process(jobID: job.id) }
         } else {
-            notify(job.kind == .get ? "\(job.appName) \(job.version) is ready to sign" : "\(job.appName) \(job.version) is ready to install",
-                   body: "Tap to continue in Signer.", jobID: job.id)
+            let title = switch job.kind {
+            case .get: "\(job.appName) \(job.version) is ready to sign"
+            case .update: "\(job.appName) \(job.version) is ready to install"
+            case .link: "\(job.appName) is downloaded and ready to sign"
+            }
+            notify(title, body: "Tap to continue in Signer.", jobID: job.id)
         }
     }
 
@@ -281,6 +323,14 @@ final class SourcesModel {
             guard !refresher.isRefreshing(app), let (job, file) = queue.take(jobID) else { return }
             model.selectedTab = .apps
             await finishUpdate(app, file: file, sourceApp: sourceApp, version: job.version)
+        case .link:
+            guard !signer.isBusy else {
+                model.selectedTab = .import // stays in the downloads list as ready
+                return
+            }
+            guard let (_, file) = queue.take(jobID) else { return }
+            model.selectedTab = .import
+            await signer.loadDownloaded(file)
         }
     }
 
@@ -319,7 +369,19 @@ final class SourcesModel {
     // MARK: signer:// links
 
     /// signer://source?url=<source URL> adds a source and opens it.
+    /// Also signer://install?url=<ipa link> to download and sign an IPA.
     func handle(_ url: URL) async {
+        if url.host()?.lowercased() == "install" {
+            model.selectedTab = .import
+            let link = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "url" }?.value ?? ""
+            do {
+                try download(link: link)
+            } catch {
+                linkError = error.localizedDescription
+            }
+            return
+        }
         guard url.host()?.lowercased() == "source" else { return }
         model.selectedTab = .sources
         do {

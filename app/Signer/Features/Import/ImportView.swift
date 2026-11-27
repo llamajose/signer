@@ -54,8 +54,23 @@ struct ImportView: View {
 
 private struct ImportDropZone: View {
     @Environment(SignModel.self) private var signer
+    @Environment(SourcesModel.self) private var sources
     let choose: () -> Void
     @State private var targeted = false
+    @State private var askingLink = false
+    @State private var link = ""
+    @State private var linkError: String?
+
+    private var linkJobs: [DownloadJob] { sources.queue.jobs.filter { $0.kind == .link } }
+
+    private func startDownload() {
+        do {
+            try sources.download(link: link)
+            link = ""
+        } catch {
+            linkError = error.localizedDescription
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -76,6 +91,16 @@ private struct ImportDropZone: View {
                     }
                     .prominentGlassButton()
                     .controlSize(.large)
+                    Button {
+                        let pasted = UIPasteboard.general.hasURLs ? UIPasteboard.general.url?.absoluteString : nil
+                        link = pasted ?? ""
+                        askingLink = true
+                    } label: {
+                        Label("Download from Link", systemImage: "link")
+                            .frame(maxWidth: 260)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                 }
                 .padding(.vertical, 28)
                 .padding(.horizontal, 20)
@@ -92,7 +117,28 @@ private struct ImportDropZone: View {
                     return true
                 } isTargeted: { targeted = $0 }
 
+                if !linkJobs.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Downloads").font(.headline)
+                        ForEach(linkJobs) { job in
+                            HStack(alignment: .top) {
+                                DownloadRow(job: job)
+                                Button {
+                                    sources.queue.remove(job.id)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(job.state == .downloading ? "Cancel download" : "Remove")
+                            }
+                        }
+                        Text("Keeps downloading if you leave Signer.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .glassCard()
+                }
+
                 VStack(alignment: .leading, spacing: 10) {
+                    Tip(icon: "link", text: "Paste a direct .ipa link, or open signer://install?url=… links.")
                     Tip(icon: "square.and.arrow.up", text: "Share an .ipa to Signer from Safari, Files or AirDrop.")
                     Tip(icon: "puzzlepiece.extension", text: "Add .dylib or .deb tweaks on the next screen.")
                     Tip(icon: "arrow.clockwise", text: "Signed apps keep their settings for one-tap refresh.")
@@ -100,6 +146,24 @@ private struct ImportDropZone: View {
                 .glassCard()
             }
             .padding()
+        }
+        .alert("Download from Link", isPresented: $askingLink) {
+            TextField("https://example.com/App.ipa", text: $link)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Download") { startDownload() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Paste a direct link to an .ipa file. It downloads in the background, then opens here.")
+        }
+        .alert("Couldn't Download", isPresented: Binding(
+            get: { linkError != nil || sources.linkError != nil },
+            set: { if !$0 { linkError = nil; sources.linkError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(linkError ?? sources.linkError ?? "")
         }
     }
 
