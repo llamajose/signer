@@ -41,6 +41,10 @@ pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     /// Signer patch: register the bundle ID as-is instead of appending the
     /// team ID, so the app replaces an install that already uses that ID.
     exact_bundle_id: bool,
+    /// Signer patch: register the App ID with the team suffix but leave the
+    /// bundle IDs in the Info.plists unchanged (how some tools sign), so the app
+    /// can upgrade an install that was signed that way.
+    keep_info_bundle_id: bool,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
@@ -68,7 +72,13 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             delete_app_after_install,
             team: None,
             exact_bundle_id: false,
+            keep_info_bundle_id: false,
         }
+    }
+
+    /// See `keep_info_bundle_id`. Ignored when `exact_bundle_id` is set.
+    pub fn set_keep_info_bundle_id(&mut self, keep: bool) {
+        self.keep_info_bundle_id = keep;
     }
 
     /// Keep the app's bundle ID exactly (no `.<team ID>` suffix). The App ID
@@ -245,6 +255,18 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         }
 
         info!("Acquired provisioning profile");
+
+        if self.keep_info_bundle_id && !self.exact_bundle_id && main_app_id_str != main_bundle_id {
+            // Profiles stay for the team-suffixed App IDs; the bundles keep
+            // their original identifiers.
+            for (id, _, _) in provisioning_profiles.iter_mut() {
+                if let Some(rest) = id.strip_prefix(main_app_id_str.as_str()) {
+                    *id = format!("{main_bundle_id}{rest}");
+                }
+            }
+            app.update_bundle_id(&main_app_id_str, &main_bundle_id)?;
+            info!("Kept bundle ID {} (App ID {})", main_bundle_id, main_app_id_str);
+        }
 
         app.bundle.write_info()?;
         for ext in app.bundle.app_extensions_mut() {

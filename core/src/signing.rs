@@ -104,6 +104,10 @@ pub struct SignOptions {
     /// replaces an install that already uses that ID (e.g. one built in Xcode).
     /// The App ID must not belong to another developer team.
     pub exact_bundle_id: bool,
+    /// Keep the bundle ID in the app unchanged but register the App ID with
+    /// `.<team ID>` added (how some other tools sign). Lets Signer upgrade an
+    /// install signed that way. Ignored when `exact_bundle_id` is set.
+    pub keep_info_bundle_id: bool,
 }
 
 impl SignOptions {
@@ -129,6 +133,7 @@ impl SignOptions {
             tweak_paths: Vec::new(),
             share_main_app_id: false,
             exact_bundle_id: false,
+            keep_info_bundle_id: false,
         }
     }
 }
@@ -880,6 +885,7 @@ async fn sign_inner(
         false,
     );
     sideloader.set_exact_bundle_id(options.exact_bundle_id);
+    sideloader.set_keep_info_bundle_id(options.keep_info_bundle_id && !options.exact_bundle_id);
     if options.exact_bundle_id {
         tracing::info!("Keeping the exact bundle ID (no team ID suffix)");
     }

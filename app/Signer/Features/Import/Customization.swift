@@ -24,6 +24,33 @@ struct Customization: Codable, Hashable {
     var shareMainAppId: Bool?
     /// Sign without adding ".<team ID>" to the bundle ID. Optional for old saves.
     var exactBundleId: Bool?
+    /// Keep the bundle ID in the app but register the App ID with the team ID
+    /// added (how some other tools sign). Optional for old saves.
+    var keepInfoBundleId: Bool?
+
+    enum BundleIdMode: Hashable, CaseIterable, Identifiable {
+        case addTeamId, exact, exactTeamAppId
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .addTeamId: "Add team ID"
+            case .exact: "Keep exact"
+            case .exactTeamAppId: "Keep exact, team App ID"
+            }
+        }
+    }
+
+    var bundleIdMode: BundleIdMode {
+        get {
+            if exactBundleId == true { return .exact }
+            return keepInfoBundleId == true ? .exactTeamAppId : .addTeamId
+        }
+        set {
+            exactBundleId = newValue == .exact
+            keepInfoBundleId = newValue == .exactTeamAppId
+        }
+    }
 
     enum ExtensionMode: Hashable, CaseIterable, Identifiable {
         case keep, keepSharedAppId, remove
@@ -48,7 +75,7 @@ struct Customization: Codable, Hashable {
 
     var changedCount: Int {
         [customName, customBundleId, customVersion, customBuild, minimumOS].filter { !$0.trimmed.isEmpty }.count
-            + [removeExtensions, shareMainAppId == true, exactBundleId == true, fileSharing, allowAllDevices,
+            + [removeExtensions, shareMainAppId == true, bundleIdMode != .addTeamId, fileSharing, allowAllDevices,
                promotion, gameMode,
                increasedMemoryLimit, extendedVirtualAddressing, hasCustomIcon].filter { $0 }.count
             + plistEdits.count + tweaks.count
@@ -74,7 +101,8 @@ struct Customization: Codable, Hashable {
             plistEdits: plistEdits.compactMap(\.edit),
             tweakPaths: tweaks.map(\.path),
             shareMainAppId: !removeExtensions && shareMainAppId == true,
-            exactBundleId: exactBundleId == true)
+            exactBundleId: exactBundleId == true,
+            keepInfoBundleId: exactBundleId != true && keepInfoBundleId == true)
     }
 }
 

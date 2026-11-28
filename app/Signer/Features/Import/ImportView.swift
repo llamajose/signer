@@ -346,15 +346,21 @@ private struct SignOptionsForm: View {
             LabeledField("Bundle ID", text: $custom.customBundleId, placeholder: info.bundleId, monospaced: true)
             LabeledField("Version", text: $custom.customVersion, placeholder: info.version ?? "1.0", keyboard: .decimalPad)
             LabeledField("Build", text: $custom.customBuild, placeholder: "Original", keyboard: .numbersAndPunctuation)
-            Toggle("Keep exact bundle ID", isOn: Binding(
-                get: { custom.exactBundleId == true },
-                set: { custom.exactBundleId = $0 }))
+            Picker("Bundle ID mode", selection: $custom.bundleIdMode) {
+                ForEach(Customization.BundleIdMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
         } header: {
             Text("Identity")
         } footer: {
-            Text(custom.exactBundleId == true
-                 ? "Signs as \(exactPreview) with nothing added, so it replaces an app already installed with that ID (for example one built in Xcode) and keeps its data. Fails if another developer team owns the ID."
-                 : "Leave blank to keep the originals. Signs as \(exactPreview).\(teamSuffix), so it never clashes with other copies; extensions follow the new ID.")
+            switch custom.bundleIdMode {
+            case .addTeamId:
+                Text("Leave blank to keep the originals. Signs as \(exactPreview).\(teamSuffix), so it never clashes with other copies; extensions follow the new ID.")
+            case .exact:
+                Text("Bundle ID and App ID are both \(exactPreview), so it replaces an app installed with that ID (for example one built in Xcode) and keeps its data. Fails if another developer team owns the ID.")
+            case .exactTeamAppId:
+                Text("The app keeps \(exactPreview) but its App ID is \(exactPreview).\(teamSuffix). Use this to update an app another tool installed this way, keeping its data.")
+            }
         }
     }
 
@@ -644,6 +650,8 @@ struct InstallSection: View {
     @Environment(AppLibrary.self) private var library
     @Environment(PortalModel.self) private var portal
     @Environment(InstallModel.self) private var installer
+    @Environment(RefreshModel.self) private var refresher
+    @Environment(AccountModel.self) private var account
     let app: LibraryApp
 
     private var current: LibraryApp { library.apps.first { $0.id == app.id } ?? app }
@@ -651,7 +659,13 @@ struct InstallSection: View {
 
     var body: some View {
         Section {
-            if let progress = installer.progress[app.id] {
+            if let progress = refresher.progress[app.id] {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: Double(progress.fraction))
+                    Text("Re-signing: " + progress.stage + "…").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } else if let progress = installer.progress[app.id] {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: Double(progress.fraction))
                     Text(progress.stage + "…").font(.footnote).foregroundStyle(.secondary)
@@ -673,11 +687,22 @@ struct InstallSection: View {
                 }
                 .disabled(!portal.hasPairingFile)
             }
+            if let fix = mismatchFix, refresher.progress[app.id] == nil, installer.progress[app.id] == nil {
+                Button {
+                    applyFix(fix)
+                } label: {
+                    Label("Match the installed app and re-sign", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
             if portal.hasPairingFile, !network.onWiFi, installer.progress[app.id] == nil {
                 CellularInstallHelp()
             }
         } footer: {
-            if let error = installer.errors[app.id] {
+            if let fix = mismatchFix, installer.errors[app.id] != nil {
+                Text("A copy of this app is already installed with the App ID \(fix.installedAppId), and iOS only updates an app signed with the same App ID. Re-signing with \"\(fix.mode.title)\" matches it and keeps the installed app's data.")
+            } else if let error = refresher.errors[app.id] {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            } else if let error = installer.errors[app.id] {
                 Text(error).foregroundStyle(.red).textSelection(.enabled)
             } else if !portal.hasPairingFile {
                 Text("Import a pairing file on the Account tab to install on this iPhone.")
@@ -687,6 +712,53 @@ struct InstallSection: View {
 
     private func install() {
         Task { await installer.install(current, library: library, portal: portal) }
+    }
+
+    struct MismatchFix {
+        let installedAppId: String
+        let mode: Customization.BundleIdMode
+    }
+
+    /// iOS refused the install because an app with this bundle ID is installed
+    /// with a different App ID. If that App ID is one Signer can sign with,
+    /// offer to re-sign with it.
+    private var mismatchFix: MismatchFix? {
+        guard let error = installer.errors[app.id], error.contains("MismatchedApplicationIdentifierEntitlement"),
+              let team = account.account?.teams.first?.teamId,
+              let range = error.range(of: "installed application's application-identifier string (") else { return nil }
+        let rest = error[range.upperBound...]
+        guard let end = rest.firstIndex(of: ")") else { return nil }
+        let installed = String(rest[..<end]) // TEAMID.<app id>
+        guard installed.hasPrefix(team + ".") else { return nil } // another team: can't match
+        let appId = String(installed.dropFirst(team.count + 1))
+        let bundleId = current.bundleId
+        let mode: Customization.BundleIdMode
+        if appId == bundleId {
+            mode = .exact
+        } else if appId == bundleId + "." + team {
+            mode = .exactTeamAppId
+        } else {
+            return nil
+        }
+        let saved = current.customization ?? Customization(legacy: current.options)
+        guard saved.bundleIdMode != mode else { return nil }
+        return MismatchFix(installedAppId: appId, mode: mode)
+    }
+
+    private func applyFix(_ fix: MismatchFix) {
+        var custom = current.customization ?? Customization(legacy: current.options)
+        // Keep the bundle ID the app has now.
+        if custom.customBundleId.trimmed.isEmpty, current.bundleId != current.originalBundleId {
+            custom.customBundleId = current.bundleId
+        }
+        custom.bundleIdMode = fix.mode
+        library.update(app.id) { $0.customization = custom }
+        installer.clearError(current)
+        Task {
+            if let updated = library.apps.first(where: { $0.id == app.id }) {
+                await refresher.refresh(updated)
+            }
+        }
     }
 }
 
