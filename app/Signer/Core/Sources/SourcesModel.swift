@@ -371,6 +371,19 @@ final class SourcesModel {
     /// signer://source?url=<source URL> adds a source and opens it.
     /// Also signer://install?url=<ipa link> to download and sign an IPA.
     func handle(_ url: URL) async {
+        // signer://download?id=<job> from the Live Activity.
+        if url.host()?.lowercased() == "download" {
+            let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "id" }?.value
+            if let id, let job = queue.job(id), job.state == .ready {
+                await process(jobID: id)
+            } else if let id, queue.job(id)?.kind == .link {
+                model.selectedTab = .import
+            } else {
+                model.selectedTab = .sources
+            }
+            return
+        }
         if url.host()?.lowercased() == "install" {
             model.selectedTab = .import
             let link = URLComponents(url: url, resolvingAgainstBaseURL: false)?

@@ -261,9 +261,25 @@ struct DownloadRow: View {
     private var sizeText: String {
         let written = sources.queue.bytes[job.id]?.written ?? 0
         let expected = sources.queue.bytes[job.id].map(\.expected).flatMap { $0 > 0 ? $0 : nil } ?? job.expectedBytes
-        let done = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
-        guard let expected else { return done }
-        return "\(done) of \(ByteCountFormatter.string(fromByteCount: expected, countStyle: .file))"
+        var parts = [ByteCountFormatter.string(fromByteCount: written, countStyle: .file)]
+        if let expected {
+            parts[0] += " of " + ByteCountFormatter.string(fromByteCount: expected, countStyle: .file)
+        }
+        if let speed = sources.queue.speeds[job.id], speed > 1 {
+            parts.append(ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s")
+        }
+        if let left = sources.queue.timeLeft(job) {
+            parts.append(Self.timeLeftText(left))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func timeLeftText(_ seconds: TimeInterval) -> String {
+        switch seconds {
+        case ..<60: return "\(max(1, Int(seconds))) s left"
+        case ..<3600: return "\(Int((seconds / 60).rounded())) min left"
+        default: return String(format: "%.1f h left", seconds / 3600)
+        }
     }
 }
 

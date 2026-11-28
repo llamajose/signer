@@ -103,5 +103,6 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Edit & Re-sign: change a library app's settings, tweaks or icon and re-sign it in place
 - [x] Installing without Wi-Fi: guided cellular workaround (Cellular Data off while installing, back on once uploading)
 - [x] Background downloads and Download from Link (`signer://install?url=`)
+- [x] Full-speed downloads while Signer is open, handed to a background session (HTTP Range) when you leave and taken back when you return; speed + time left; Live Activity in the Dynamic Island and on the Lock Screen
 
 Uses private Apple developer APIs via isideload. Use at your own risk.

@@ -15,15 +15,18 @@ targets:
     platform: iOS
     sources:
       - path: Signer
+      - path: Shared
     dependencies:
       - framework: Frameworks/SignerCore.xcframework
         embed: false
+      - target: SignerWidgets
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
     info:
       path: Signer/Info.plist
       properties:
         CFBundleDisplayName: Signer
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         LSSupportsOpeningDocumentsInPlace: false
@@ -56,3 +59,25 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: YES
+  SignerWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SignerWidgets
+      - path: Shared
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: SignerWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Signer
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.llamajose.signer.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L8PS79M29L
+        SKIP_INSTALL: YES
