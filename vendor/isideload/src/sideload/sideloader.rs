@@ -38,6 +38,9 @@ pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     extensions_behavior: ExtensionsBehaviorSelection<E>,
     delete_app_after_install: bool,
     team: Option<DeveloperTeam>,
+    /// Signer patch: register the bundle ID as-is instead of appending the
+    /// team ID, so the app replaces an install that already uses that ID.
+    exact_bundle_id: bool,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
@@ -64,7 +67,14 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             extensions_behavior,
             delete_app_after_install,
             team: None,
+            exact_bundle_id: false,
         }
+    }
+
+    /// Keep the app's bundle ID exactly (no `.<team ID>` suffix). The App ID
+    /// must be available to this team.
+    pub fn set_exact_bundle_id(&mut self, exact: bool) {
+        self.exact_bundle_id = exact;
     }
 
     /// Sign the app at the provided path and return the path to the signed app bundle (in a temp dir). To sign and install, see [`Self::install_app`].
@@ -108,7 +118,11 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
 
         let main_bundle_id = app.main_bundle_id()?;
         let main_app_name = app.main_app_name()?;
-        let main_app_id_str = format!("{}.{}", main_bundle_id, team.team_id);
+        let main_app_id_str = if self.exact_bundle_id {
+            main_bundle_id.clone()
+        } else {
+            format!("{}.{}", main_bundle_id, team.team_id)
+        };
         app.update_bundle_id(&main_bundle_id, &main_app_id_str)?;
 
         let extensions_behavior = self

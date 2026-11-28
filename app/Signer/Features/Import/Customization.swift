@@ -22,6 +22,8 @@ struct Customization: Codable, Hashable {
     var hasCustomIcon = false
     /// Optional so settings saved before this option existed still decode.
     var shareMainAppId: Bool?
+    /// Sign without adding ".<team ID>" to the bundle ID. Optional for old saves.
+    var exactBundleId: Bool?
 
     enum ExtensionMode: Hashable, CaseIterable, Identifiable {
         case keep, keepSharedAppId, remove
@@ -46,7 +48,8 @@ struct Customization: Codable, Hashable {
 
     var changedCount: Int {
         [customName, customBundleId, customVersion, customBuild, minimumOS].filter { !$0.trimmed.isEmpty }.count
-            + [removeExtensions, shareMainAppId == true, fileSharing, allowAllDevices, promotion, gameMode,
+            + [removeExtensions, shareMainAppId == true, exactBundleId == true, fileSharing, allowAllDevices,
+               promotion, gameMode,
                increasedMemoryLimit, extendedVirtualAddressing, hasCustomIcon].filter { $0 }.count
             + plistEdits.count + tweaks.count
     }
@@ -70,7 +73,8 @@ struct Customization: Codable, Hashable {
             extendedVirtualAddressing: extendedVirtualAddressing,
             plistEdits: plistEdits.compactMap(\.edit),
             tweakPaths: tweaks.map(\.path),
-            shareMainAppId: !removeExtensions && shareMainAppId == true)
+            shareMainAppId: !removeExtensions && shareMainAppId == true,
+            exactBundleId: exactBundleId == true)
     }
 }
 

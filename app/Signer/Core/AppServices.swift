@@ -19,6 +19,7 @@ final class AppServices {
     private init() {
         refresher = RefreshModel(account: account, portal: portal, library: library, installer: installer)
         sources = SourcesModel(model: model, library: library, signer: signer, refresher: refresher)
+        _ = NetworkStatus.shared // start watching Wi-Fi vs cellular
     }
 
     /// Starts the core and restores the saved session if needed.

@@ -201,6 +201,7 @@ private struct SignOptionsForm: View {
     @State private var pickingTweaks = false
     @State private var tweakError: String?
     @State private var appliedDefaults = false
+    @State private var network = NetworkStatus.shared
     /// Options turned on because the app's own entitlements ask for them.
     @State private var detected: [String] = []
 
@@ -211,6 +212,14 @@ private struct SignOptionsForm: View {
         Form {
             Section {
                 AppHeader(info: info, customIcon: iconImage, customName: custom.customName.trimmed.nilIfEmpty)
+            }
+
+            if let editing = signer.editing {
+                Section {
+                    Label("Editing \(editing.name)", systemImage: "pencil")
+                } footer: {
+                    Text("Your saved settings, tweaks and icon are loaded. Re-signing replaces this app in your library and reinstalls it.")
+                }
             }
 
             if signer.pendingSource != nil || !detected.isEmpty {
@@ -258,6 +267,10 @@ private struct SignOptionsForm: View {
             if let preset = signer.preset {
                 custom = preset
                 signer.preset = nil
+            }
+            if let icon = signer.presetIcon {
+                iconImage = icon
+                signer.presetIcon = nil
             }
             let requested = Set(info.requestedEntitlements)
             if requested.contains(SourceApp.increasedMemory), !custom.increasedMemoryLimit {
@@ -333,12 +346,23 @@ private struct SignOptionsForm: View {
             LabeledField("Bundle ID", text: $custom.customBundleId, placeholder: info.bundleId, monospaced: true)
             LabeledField("Version", text: $custom.customVersion, placeholder: info.version ?? "1.0", keyboard: .decimalPad)
             LabeledField("Build", text: $custom.customBuild, placeholder: "Original", keyboard: .numbersAndPunctuation)
+            Toggle("Keep exact bundle ID", isOn: Binding(
+                get: { custom.exactBundleId == true },
+                set: { custom.exactBundleId = $0 }))
         } header: {
             Text("Identity")
         } footer: {
-            Text("Leave blank to keep the originals. Your team ID is added to the bundle ID automatically, and extensions follow the new ID.")
+            Text(custom.exactBundleId == true
+                 ? "Signs as \(exactPreview) with nothing added, so it replaces an app already installed with that ID (for example one built in Xcode) and keeps its data. Fails if another developer team owns the ID."
+                 : "Leave blank to keep the originals. Signs as \(exactPreview).\(teamSuffix), so it never clashes with other copies; extensions follow the new ID.")
         }
     }
+
+    private var exactPreview: String {
+        custom.customBundleId.trimmed.nilIfEmpty ?? info.bundleId
+    }
+
+    private var teamSuffix: String { teamId ?? "TEAMID" }
 
     private var compatibilitySection: some View {
         Section {
@@ -419,7 +443,7 @@ private struct SignOptionsForm: View {
                 }
                 .padding(.vertical, 4)
             } else {
-                Button(portal.hasPairingFile ? "Sign & Install" : "Sign") { sign() }
+                Button(signButtonTitle) { sign() }
                     .frame(maxWidth: .infinity)
                     .fontWeight(.semibold)
                     .disabled(teamId == nil)
@@ -435,6 +459,12 @@ private struct SignOptionsForm: View {
                 Text("\(custom.changedCount) customization\(custom.changedCount == 1 ? "" : "s") will be applied.")
             }
         }
+    }
+
+    private var signButtonTitle: String {
+        let verb = signer.editing == nil ? "Sign" : "Re-sign"
+        guard portal.hasPairingFile else { return verb }
+        return network.onWiFi ? "\(verb) & Install" : verb
     }
 
     // MARK: Actions
@@ -453,7 +483,8 @@ private struct SignOptionsForm: View {
             await signer.sign(
                 info: info, file: file, teamId: teamId, options: options,
                 customization: saved, portal: portal, library: library)
-            if case .done(let app) = signer.state, portal.hasPairingFile {
+            // Without Wi-Fi the install has to wait until Cellular Data is off.
+            if case .done(let app) = signer.state, portal.hasPairingFile, NetworkStatus.shared.onWiFi {
                 await installer.install(app, library: library, portal: portal)
             }
         }
@@ -616,6 +647,7 @@ struct InstallSection: View {
     let app: LibraryApp
 
     private var current: LibraryApp { library.apps.first { $0.id == app.id } ?? app }
+    @State private var network = NetworkStatus.shared
 
     var body: some View {
         Section {
@@ -623,6 +655,12 @@ struct InstallSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: Double(progress.fraction))
                     Text(progress.stage + "…").font(.footnote).foregroundStyle(.secondary)
+                    if !network.onWiFi, !network.cellularDataOn, progress.stage == "Uploading" {
+                        Label("Uploading started. You can turn Cellular Data back on.",
+                              systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
                 }
                 .padding(.vertical, 4)
             } else if current.installed {
@@ -634,6 +672,9 @@ struct InstallSection: View {
                     Label("Install", systemImage: "arrow.down.app")
                 }
                 .disabled(!portal.hasPairingFile)
+            }
+            if portal.hasPairingFile, !network.onWiFi, installer.progress[app.id] == nil {
+                CellularInstallHelp()
             }
         } footer: {
             if let error = installer.errors[app.id] {

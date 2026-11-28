@@ -99,5 +99,9 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Signs extensionless Mach-O files (e.g. Reynard's `Frameworks/XUL`) via a patched, vendored `apple-codesign-quick` (LGPL-2.1-or-later)
 - [x] Anisette server list: SideStore's public list + custom servers, health check with latency, automatic switch to a working server at sign-in
 - [x] Entitlement scan: reads the entitlements embedded in the app and its extensions on import and turns on increased memory / EVA automatically
+- [x] Keep exact bundle ID (no `.<team ID>` suffix) to replace an app already installed with that ID
+- [x] Edit & Re-sign: change a library app's settings, tweaks or icon and re-sign it in place
+- [x] Installing without Wi-Fi: guided cellular workaround (Cellular Data off while installing, back on once uploading)
+- [x] Background downloads and Download from Link (`signer://install?url=`)
 
 Uses private Apple developer APIs via isideload. Use at your own risk.

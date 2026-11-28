@@ -100,6 +100,10 @@ pub struct SignOptions {
     /// instead of registering one App ID per extension (saves free-account
     /// App IDs; extensions that need their own entitlements may not work).
     pub share_main_app_id: bool,
+    /// Keep the bundle ID exactly instead of adding `.<team ID>`, so the app
+    /// replaces an install that already uses that ID (e.g. one built in Xcode).
+    /// The App ID must not belong to another developer team.
+    pub exact_bundle_id: bool,
 }
 
 impl SignOptions {
@@ -124,6 +128,7 @@ impl SignOptions {
             plist_edits: Vec::new(),
             tweak_paths: Vec::new(),
             share_main_app_id: false,
+            exact_bundle_id: false,
         }
     }
 }
@@ -840,7 +845,12 @@ async fn sign_inner(
         let info = read_plist(&app_dir.join("Info.plist"))?;
         let bundle_id = string(&info, "CFBundleIdentifier").unwrap_or_default();
         let name = display_name(&info).unwrap_or_else(|| bundle_id.clone());
-        enable_extended_va(&mut dev, &team, &format!("{bundle_id}.{}", team.team_id), &name).await?;
+        let app_id = if options.exact_bundle_id {
+            bundle_id.clone()
+        } else {
+            format!("{bundle_id}.{}", team.team_id)
+        };
+        enable_extended_va(&mut dev, &team, &app_id, &name).await?;
     }
     if let Some(udid) = options.device_udid.as_deref().filter(|u| !u.is_empty()) {
         progress.update(0.01, "Registering this device".into());
@@ -869,6 +879,10 @@ async fn sign_inner(
         }),
         false,
     );
+    sideloader.set_exact_bundle_id(options.exact_bundle_id);
+    if options.exact_bundle_id {
+        tracing::info!("Keeping the exact bundle ID (no team ID suffix)");
+    }
 
     let stage = |f: f32| match f {
         f if f < 0.1 => "Getting certificate",
@@ -887,7 +901,17 @@ async fn sign_inner(
     let (signed_dir, special) = sideloader
         .sign_app(app_dir.clone(), Some(team), options.increased_memory_limit, Some(callback), None, None)
         .await
-        .map_err(CoreError::auth)?;
+        .map_err(|e| {
+            let error = CoreError::auth(e);
+            match error {
+                CoreError::Auth { message } if options.exact_bundle_id => CoreError::Auth {
+                    message: format!(
+                        "{message}\n\nThe exact bundle ID may belong to another developer team. Turn off \"Keep exact bundle ID\" to sign with your team ID added."
+                    ),
+                },
+                other => other,
+            }
+        })?;
     if let Some(special) = special {
         tracing::warn!("{special:?} detected: it may need a pairing file injected, which isn't supported yet");
     }

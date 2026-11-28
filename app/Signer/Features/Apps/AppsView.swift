@@ -8,6 +8,8 @@ struct AppsView: View {
     @Environment(InstallModel.self) private var installer
     @Environment(RefreshModel.self) private var refresher
     @Environment(SourcesModel.self) private var sources
+    @Environment(SignModel.self) private var signer
+    @State private var network = NetworkStatus.shared
 
     private var isReady: Bool {
         account.account != nil && portal.hasPairingFile && portal.udid != nil && portal.vpnConnected
@@ -53,6 +55,9 @@ struct AppsView: View {
                                     Button("Refresh", systemImage: "arrow.clockwise") { refresh(app) }
                                         .tint(.green)
                                         .disabled(busy(app))
+                                    Button("Edit", systemImage: "slider.horizontal.3") { edit(app) }
+                                        .tint(.orange)
+                                        .disabled(busy(app) || signer.isBusy)
                                     if sources.availableUpdate(for: app) != nil {
                                         Button("Update", systemImage: "arrow.down.circle") { update(app) }
                                             .tint(.indigo)
@@ -60,6 +65,8 @@ struct AppsView: View {
                                     }
                                 }
                                 .contextMenu {
+                                    Button("Edit & Re-sign", systemImage: "slider.horizontal.3") { edit(app) }
+                                        .disabled(busy(app) || signer.isBusy)
                                     if let update = sources.availableUpdate(for: app) {
                                         Button("Update to \(update.version.version)", systemImage: "arrow.down.circle") {
                                             self.update(app)
@@ -81,7 +88,14 @@ struct AppsView: View {
                                 }
                         }
                     } footer: {
-                        Text("Swipe right to refresh, left to reinstall or remove.")
+                        Text("Swipe right to refresh or edit, left to reinstall or remove. Touch and hold for more.")
+                    }
+                    if !network.onWiFi, portal.hasPairingFile {
+                        Section {
+                            CellularInstallHelp()
+                        } footer: {
+                            Text("Refreshing re-signs, then installs. Without Wi-Fi the install step fails until Cellular Data is off; then tap Install on the app.")
+                        }
                     }
                 }
             }
@@ -116,6 +130,11 @@ struct AppsView: View {
 
     private func refresh(_ app: LibraryApp) {
         Task { await refresher.refresh(app) }
+    }
+
+    private func edit(_ app: LibraryApp) {
+        model.selectedTab = .import
+        Task { await signer.loadForEdit(app, library: library) }
     }
 
     private func update(_ app: LibraryApp) {

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// Drives the Import tab: pick IPA → inspect → options → sign.
 @MainActor
@@ -21,6 +22,10 @@ final class SignModel {
     private(set) var presetTurnedOn: [String] = []
     /// Where the IPA being signed came from.
     private(set) var pendingSource: LibraryApp.SourceLink?
+    /// The library app being edited; signing replaces it.
+    private(set) var editing: LibraryApp?
+    /// The edited app's custom icon, to show and re-use on the Customize screen.
+    var presetIcon: UIImage?
 
     var isBusy: Bool {
         switch state {
@@ -90,6 +95,48 @@ final class SignModel {
         preset = nil
         presetTurnedOn = []
         pendingSource = nil
+        editing = nil
+        presetIcon = nil
+    }
+
+    /// Opens a library app on the Customize screen with its saved settings,
+    /// tweaks and icon, so it can be changed and re-signed in place.
+    func loadForEdit(_ app: LibraryApp, library: AppLibrary) async {
+        guard !isBusy else { return }
+        let folder = library.folder(for: app)
+        let original = folder.appendingPathComponent("original.ipa")
+        guard FileManager.default.fileExists(atPath: original.path) else {
+            state = .failed("The original IPA for \(app.name) is missing, so it can't be edited. Import it again.")
+            return
+        }
+        if case .ready(_, let old) = state { try? FileManager.default.removeItem(at: old) }
+        clearPreset()
+        state = .inspecting
+        do {
+            let copy = try Self.copyToInbox(original)
+            let info = try await Task.detached(priority: .userInitiated) {
+                try inspectIpa(path: copy.path)
+            }.value
+            var custom = app.customization ?? Customization(legacy: app.options)
+            // Tweaks live next to the app; point at those copies.
+            let tweaksDir = folder.appendingPathComponent("tweaks", isDirectory: true)
+            let kept = (try? FileManager.default.contentsOfDirectory(at: tweaksDir, includingPropertiesForKeys: nil)) ?? []
+            custom.tweaks = kept.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .map { TweakFile(path: $0.path, name: $0.lastPathComponent) }
+            if custom.hasCustomIcon {
+                let icons = folder.appendingPathComponent("custom-icons", isDirectory: true)
+                presetIcon = ["SignerIcon60x60@3x.png", "SignerIcon83.5x83.5@2x~ipad.png", "SignerIcon60x60@2x.png"]
+                    .lazy.compactMap { UIImage(contentsOfFile: icons.appendingPathComponent($0).path) }.first
+                if presetIcon == nil { custom.hasCustomIcon = false }
+            }
+            preset = custom
+            pendingSource = app.source
+            editing = app
+            state = .ready(info, copy)
+        } catch {
+            clearPreset()
+            state = .failed(PortalModel.message(for: error) ?? "Couldn't open \(app.name) for editing.")
+        }
     }
 
     func sign(
@@ -121,7 +168,12 @@ final class SignModel {
                     increasedMemoryLimit: options.increasedMemoryLimit),
                 customization: customization,
                 source: pendingSource)
+            let replaced = editing
             library.add(app)
+            // Editing with a new bundle ID: drop the old entry too.
+            if let replaced, replaced.id != app.id, library.apps.contains(where: { $0.id == replaced.id }) {
+                library.remove(replaced)
+            }
             clearPreset()
             // Tweaks were copied next to the app; drop the inbox copies.
             for tweak in customization.tweaks {
