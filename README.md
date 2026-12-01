@@ -7,6 +7,17 @@ like iloader/Sideloadly, but running on the iPhone itself through LocalDevVPN + 
 > **This is a vibecoded project.** Most of the code was written with an AI assistant and has
 > only been tested by one person on their own devices. Read the disclaimers below before using it.
 
+## Features
+
+- Sign and install IPAs on the iPhone itself, with an Apple ID (free or paid) or your own `.p12` + `.mobileprovision`
+- Customize before signing: name, icon, bundle ID, version, 120 Hz, increased memory, Info.plist edits
+- Tweak injection (`.dylib`, `.deb`, `.framework`) with bundled ElleKit, plus a Cydia/Sileo repo browser
+- AltStore/SideStore sources with one-tap installs and auto-update
+- Refresh apps before they expire, in the foreground or in the background
+- Certificate check that warns when your signing certificate is revoked or expired
+- Shortcuts actions and Launch with JIT through StikDebug
+- Developer portal browser for App IDs, certificates, profiles and devices
+
 ## Tweak injection
 
 Tweaks are copied into `<App>.app/Frameworks/`, a `LC_LOAD_DYLIB` is added to the main executable
