@@ -42,6 +42,11 @@ final class SourcesModel {
     var linkError: String?
     /// Set to a SourceApp.id to open that app's page on the Sources tab.
     var openAppRequest: String?
+    /// Auto-update only downloads on Wi-Fi.
+    var autoUpdateWiFiOnly: Bool = UserDefaults.standard.object(forKey: "autoUpdateWiFiOnly") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoUpdateWiFiOnly, forKey: "autoUpdateWiFiOnly") }
+    }
+    @ObservationIgnored private var runningAutoUpdate = false
 
     @ObservationIgnored private var lastRefresh: Date?
     @ObservationIgnored private let model: AppModel
@@ -225,8 +230,76 @@ final class SourcesModel {
         return true
     }
 
+    // MARK: Auto-update
+
+    /// Starts update downloads for apps set to update automatically (respects
+    /// Wi-Fi only). Finished downloads continue like a manual update.
+    @discardableResult
+    func startAutoUpdates() -> [DownloadJob] {
+        if autoUpdateWiFiOnly && !NetworkStatus.shared.onWiFi { return [] }
+        var started: [DownloadJob] = []
+        for app in library.apps where app.autoUpdate == true {
+            guard readyJob(forKey: app.id) == nil, downloads[app.id] == nil, !refresher.isRefreshing(app),
+                  let (sourceApp, version) = availableUpdate(for: app) else { continue }
+            var job = DownloadJob(
+                id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: version.version,
+                sourceURL: sourceApp.sourceURL, bundleIdentifier: sourceApp.bundleIdentifier,
+                downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size)
+            job.automatic = true
+            started.append(queue.start(job))
+            LogStore.shared.append(level: .info, target: "sources", message: "Auto-update: downloading \(app.name) \(version.version)")
+        }
+        return started
+    }
+
+    /// For background refresh: check sources, download, re-sign and install
+    /// auto-updates within the time iOS gives. Anything that can't finish
+    /// (no LocalDevVPN, out of time, big download) gets a "ready" notification.
+    func runAutoUpdates(deadline: Date) async -> (updated: [String], waiting: [String]) {
+        await refreshAll(force: true)
+        runningAutoUpdate = true
+        defer { runningAutoUpdate = false }
+        let jobs = startAutoUpdates()
+        var updated: [String] = []
+        var waiting: [String] = []
+        for started in jobs {
+            while Date() < deadline, !Task.isCancelled, queue.job(started.id)?.state == .downloading {
+                try? await Task.sleep(for: .seconds(2))
+            }
+            guard let job = queue.job(started.id) else { continue }
+            guard job.state == .ready else {
+                if job.state == .downloading { waiting.append(job.appName) }
+                continue
+            }
+            guard Date() < deadline, !Task.isCancelled, await refresher.readyForUnattendedInstall(),
+                  let app = library.apps.first(where: { $0.id == job.key }) else {
+                waiting.append(job.appName)
+                notifyReady(job)
+                continue
+            }
+            guard let (taken, file) = queue.take(job.id) else { continue }
+            let sourceApp = allApps.first {
+                $0.sourceURL == taken.sourceURL
+                    && $0.bundleIdentifier.caseInsensitiveCompare(taken.bundleIdentifier) == .orderedSame
+            }
+            if await finishUpdate(app, file: file, sourceApp: sourceApp, version: taken.version, interactive: false) {
+                updated.append("\(app.name) \(taken.version)")
+            } else {
+                waiting.append(app.name)
+            }
+        }
+        return (updated, waiting)
+    }
+
+    private func notifyReady(_ job: DownloadJob) {
+        notify("\(job.appName) \(job.version) is ready to install", body: "Tap to continue in Signer.", jobID: job.id)
+    }
+
     /// Swaps a downloaded update in as the original IPA, re-signs and reinstalls.
-    private func finishUpdate(_ app: LibraryApp, file: URL, sourceApp: SourceApp?, version: String) async {
+    /// True when it was re-signed and installed.
+    @discardableResult
+    private func finishUpdate(_ app: LibraryApp, file: URL, sourceApp: SourceApp?, version: String,
+                              interactive: Bool = true) async -> Bool {
         let fm = FileManager.default
         let folder = library.folder(for: app)
         let original = folder.appendingPathComponent("original.ipa")
@@ -241,7 +314,7 @@ final class SourcesModel {
                 try? fm.moveItem(at: previous, to: original)
             }
             downloadErrors[app.id] = "Couldn't replace the app: \(error.localizedDescription)"
-            return
+            return false
         }
 
         let saved = app.customization ?? Customization(legacy: app.options)
@@ -258,7 +331,7 @@ final class SourcesModel {
                                    message: "\(app.name): turned on \(turnedOn.joined(separator: ", ")) for the update")
         }
         let current = library.apps.first { $0.id == app.id } ?? app
-        await refresher.refresh(current)
+        let installed = await refresher.refresh(current, interactive: interactive)
         let resigned = (library.apps.first { $0.id == app.id }?.signedAt ?? app.signedAt) != app.signedAt
         if resigned {
             try? fm.removeItem(at: previous)
@@ -268,11 +341,14 @@ final class SourcesModel {
             try? fm.removeItem(at: original)
             try? fm.moveItem(at: previous, to: original)
         }
+        return resigned && installed
     }
 
     // MARK: Finished downloads
 
     private func downloadReady(_ job: DownloadJob) {
+        // Background auto-update finishes these itself.
+        if runningAutoUpdate, job.automatic == true { return }
         if UIApplication.shared.applicationState == .active {
             Task { await process(jobID: job.id) }
         } else {

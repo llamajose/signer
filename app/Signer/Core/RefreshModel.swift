@@ -76,6 +76,14 @@ final class RefreshModel {
         return false
     }
 
+    /// Signed in, pairing file imported and LocalDevVPN connected, without
+    /// asking the user for anything.
+    func readyForUnattendedInstall() async -> Bool {
+        guard await AppServices.shared.ensureSignedIn(interactive: false) else { return false }
+        portal.refreshVPN()
+        return portal.hasPairingFile && portal.vpnConnected
+    }
+
     // MARK: Many apps
 
     /// `withinDays: nil` refreshes every app.

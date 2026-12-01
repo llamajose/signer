@@ -27,6 +27,8 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     var installed: Bool = false
     /// The source this app was downloaded from, if any.
     var source: SourceLink?
+    /// Download, re-sign and install new versions from its source by itself.
+    var autoUpdate: Bool?
 
     struct SourceLink: Codable, Hashable {
         var sourceURL: URL

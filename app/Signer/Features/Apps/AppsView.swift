@@ -75,6 +75,14 @@ struct AppsView: View {
                                 }
                                 .contextMenu {
                                     Button("Launch with JIT", systemImage: "bolt.fill") { launchWithJIT(app) }
+                                    if sources.sourceApp(for: app) != nil {
+                                        Toggle(isOn: Binding(
+                                            get: { app.autoUpdate == true },
+                                            set: { on in library.update(app.id) { $0.autoUpdate = on } }
+                                        )) {
+                                            Label("Update Automatically", systemImage: "arrow.triangle.2.circlepath")
+                                        }
+                                    }
                                     Button("Edit & Re-sign", systemImage: "slider.horizontal.3") { edit(app) }
                                         .disabled(busy(app) || signer.isBusy)
                                     if let update = sources.availableUpdate(for: app) {
@@ -133,7 +141,10 @@ struct AppsView: View {
             .task(id: account.account?.teams.first?.teamId) {
                 await CertificateChecker.shared.checkIfStale(teamId: account.account?.teams.first?.teamId)
             }
-            .task { await sources.refreshAll(force: false) }
+            .task {
+                await sources.refreshAll(force: false)
+                sources.startAutoUpdates()
+            }
             .task {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(3))
@@ -341,6 +352,12 @@ private struct AppRow: View {
                             .foregroundStyle(.secondary)
                         } else {
                             Text("Not installed").font(.caption2).foregroundStyle(.orange)
+                        }
+                        if app.autoUpdate == true {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption2)
+                                .foregroundStyle(.tint)
+                                .accessibilityLabel("Updates automatically")
                         }
                         if !(app.customization?.tweaks.isEmpty ?? true) {
                             Image(systemName: "puzzlepiece.extension.fill")

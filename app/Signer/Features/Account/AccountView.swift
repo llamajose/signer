@@ -255,11 +255,16 @@ private struct CertificateRow: View {
 
 private struct AutoRefreshSection: View {
     @State private var background = BackgroundRefresh.isEnabled
+    @Environment(SourcesModel.self) private var sources
 
     var body: some View {
+        @Bindable var sources = sources
         Section {
             Toggle(isOn: $background) {
                 Label("Background refresh", systemImage: "clock.arrow.circlepath")
+            }
+            Toggle(isOn: $sources.autoUpdateWiFiOnly) {
+                Label("Auto-update on Wi-Fi only", systemImage: "wifi")
             }
             .onChange(of: background) { _, on in
                 BackgroundRefresh.isEnabled = on
@@ -268,7 +273,7 @@ private struct AutoRefreshSection: View {
         } header: {
             Text("Auto-Refresh")
         } footer: {
-            Text("iOS runs background refresh when it decides to (often overnight while charging), refreshing apps that expire within 3 days. For a dependable schedule, add Signer's **Refresh Apps** action to a daily Shortcuts automation (Shortcuts > Automation > Time of Day). Either way LocalDevVPN has to be connected, and if Apple asks for 2FA you'll need to open Signer.")
+            Text("iOS runs background refresh when it decides to (often overnight while charging), refreshing apps that expire within 3 days and installing updates for apps set to Update Automatically (touch and hold an app on the Apps tab). Updates that can't finish there (no LocalDevVPN, very big apps) send a \"ready to install\" notification. For a dependable schedule, add Signer's **Refresh Apps** action to a daily Shortcuts automation (Shortcuts > Automation > Time of Day). Either way LocalDevVPN has to be connected, and if Apple asks for 2FA you'll need to open Signer.")
         }
     }
 }

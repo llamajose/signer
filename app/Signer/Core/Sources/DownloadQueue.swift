@@ -25,6 +25,8 @@ struct DownloadJob: Codable, Identifiable, Hashable {
     let iconURL: URL?
     var expectedBytes: Int64?
     var state: State = .downloading
+    /// Started by auto-update rather than by the user.
+    var automatic: Bool?
 }
 
 /// Where download files live. Not tied to the main actor: the URLSession

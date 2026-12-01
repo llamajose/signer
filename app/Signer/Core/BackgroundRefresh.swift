@@ -20,7 +20,13 @@ enum BackgroundRefresh {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
             schedule() // queue the next one first
             let work = Task { @MainActor in
+                let started = Date()
                 let summary = await AppServices.shared.refresher.runUnattended(withinDays: 3)
+                // Leave a margin before iOS's limit (a few minutes for processing tasks).
+                let auto = await AppServices.shared.sources.runAutoUpdates(deadline: started.addingTimeInterval(8 * 60))
+                if !auto.updated.isEmpty {
+                    Notifier.post(title: "Apps updated", body: auto.updated.joined(separator: ", "))
+                }
                 await AppServices.shared.sources.checkForUpdates(notify: true)
                 task.setTaskCompleted(success: summary.failed == 0)
             }
