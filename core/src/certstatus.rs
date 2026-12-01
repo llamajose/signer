@@ -168,6 +168,11 @@ fn aia(cert: &Certificate) -> (Option<String>, Option<String>) {
     (ocsp, issuers)
 }
 
+/// The CA Issuers URL from the certificate, if any.
+pub(crate) fn issuers_url(cert: &Certificate) -> Option<String> {
+    aia(cert).1
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -175,7 +180,7 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("network setup failed: {e}"))
 }
 
-async fn issuer_of(cert: &Certificate, issuers_url: Option<String>) -> Result<Certificate, String> {
+pub(crate) async fn issuer_of(cert: &Certificate, issuers_url: Option<String>) -> Result<Certificate, String> {
     let bundled = Certificate::from_der(WWDR_G3).map_err(|e| e.to_string())?;
     if bundled.tbs_certificate.subject == cert.tbs_certificate.issuer {
         return Ok(bundled);

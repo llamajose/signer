@@ -46,16 +46,26 @@ final class RefreshModel {
         guard progress[app.id] == nil, !installer.isInstalling(app) else { return false }
         errors[app.id] = nil
         installer.clearError(app)
-        guard let teamId = account.account?.teams.first?.teamId else {
+        let custom = app.customization ?? Customization(legacy: app.options)
+        var certificate: CertificateSigning?
+        if let certId = custom.certificateId {
+            guard let signing = CertificateStore.shared.signing(for: certId) else {
+                errors[app.id] = "The certificate this app was signed with was removed. Edit the app and pick another."
+                return false
+            }
+            certificate = signing
+        }
+        let teamId = account.account?.teams.first?.teamId
+        guard certificate != nil || teamId != nil else {
             errors[app.id] = "Sign in on the Account tab first."
             return false
         }
         progress[app.id] = Progress(fraction: 0, stage: "Preparing")
-        let custom = app.customization ?? Customization(legacy: app.options)
-        let options = custom.signOptions(icons: [], deviceUdid: portal.udid, deviceName: portal.deviceName)
+        let options = custom.signOptions(icons: [], deviceUdid: portal.udid, deviceName: portal.deviceName,
+                                         certificate: certificate)
         do {
             let signed = try await refreshApp(
-                id: app.id, teamId: teamId, options: options,
+                id: app.id, teamId: teamId ?? "", options: options,
                 progress: RefreshProgressBridge(model: self, id: app.id),
                 certHandler: interactive ? portal.certificateLimitHandler : portal.unattendedCertificateLimitHandler)
             library.refreshed(app.id, with: signed)

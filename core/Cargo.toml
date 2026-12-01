@@ -10,6 +10,9 @@ name = "signer_core"
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+p12-keystore = { package = "isideload-p12-keystore", version = "0.3.0-rc4" }
+apple-codesign-quick = "0.1"
+rsa = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 x509-cert = "0.2.5"
 x509-ocsp = "0.2"

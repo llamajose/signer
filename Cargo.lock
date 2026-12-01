@@ -2965,16 +2965,19 @@ dependencies = [
 name = "signer-core"
 version = "0.1.0"
 dependencies = [
+ "apple-codesign-quick",
  "async-trait",
  "der 0.7.10",
  "flate2",
  "http",
  "idevice",
  "isideload",
+ "isideload-p12-keystore",
  "lzma-rs",
  "plist",
  "reqwest",
  "rootcause",
+ "rsa",
  "rustls",
  "ruzstd",
  "serde_json",

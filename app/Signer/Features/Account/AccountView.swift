@@ -70,6 +70,16 @@ struct AccountView: View {
                     }
                     .disabled(account.account == nil)
                     NavigationLink {
+                        P12CertificatesView()
+                    } label: {
+                        LabeledContent {
+                            let count = CertificateStore.shared.certificates.count
+                            Text(count == 0 ? "None" : "\(count)").foregroundStyle(.secondary)
+                        } label: {
+                            Label("Certificates (.p12)", systemImage: "key.horizontal")
+                        }
+                    }
+                    NavigationLink {
                         ExportSigningView()
                     } label: {
                         Label("Export p12 + Profile", systemImage: "archivebox")

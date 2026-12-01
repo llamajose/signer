@@ -27,6 +27,8 @@ struct Customization: Codable, Hashable {
     /// Keep the bundle ID in the app but register the App ID with the team ID
     /// added (how some other tools sign). Optional for old saves.
     var keepInfoBundleId: Bool?
+    /// Imported certificate to sign with instead of the Apple ID (CertificateStore ID).
+    var certificateId: String?
 
     enum BundleIdMode: Hashable, CaseIterable, Identifiable {
         case addTeamId, exact, exactTeamAppId
@@ -81,7 +83,8 @@ struct Customization: Codable, Hashable {
             + plistEdits.count + tweaks.count
     }
 
-    func signOptions(icons: [IconImage], deviceUdid: String?, deviceName: String) -> SignOptions {
+    func signOptions(icons: [IconImage], deviceUdid: String?, deviceName: String,
+                     certificate: CertificateSigning? = nil) -> SignOptions {
         SignOptions(
             customBundleId: customBundleId.trimmed.nilIfEmpty,
             customName: customName.trimmed.nilIfEmpty,
@@ -102,7 +105,8 @@ struct Customization: Codable, Hashable {
             tweakPaths: tweaks.map(\.path),
             shareMainAppId: !removeExtensions && shareMainAppId == true,
             exactBundleId: exactBundleId == true,
-            keepInfoBundleId: exactBundleId != true && keepInfoBundleId == true)
+            keepInfoBundleId: exactBundleId != true && keepInfoBundleId == true,
+            certificate: certificate)
     }
 }
 

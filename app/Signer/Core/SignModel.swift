@@ -22,6 +22,8 @@ final class SignModel {
     private(set) var presetTurnedOn: [String] = []
     /// Where the IPA being signed came from.
     private(set) var pendingSource: LibraryApp.SourceLink?
+    /// Warnings from the last signing (e.g. a capability the profile lacks).
+    private(set) var lastWarnings: [String] = []
     /// The library app being edited; signing replaces it.
     private(set) var editing: LibraryApp?
     /// The edited app's custom icon, to show and re-use on the Customize screen.
@@ -145,6 +147,7 @@ final class SignModel {
     ) async {
         guard !isBusy else { return }
         state = .signing(info, fraction: 0, stage: "Preparing")
+        lastWarnings = []
         let id = UUID().uuidString
         do {
             let signed = try await signIpa(
@@ -180,6 +183,7 @@ final class SignModel {
                 try? FileManager.default.removeItem(at: URL(fileURLWithPath: tweak.path).deletingLastPathComponent())
             }
             try? FileManager.default.removeItem(at: file)
+            lastWarnings = signed.warnings
             state = .done(app)
         } catch {
             if let message = PortalModel.message(for: error) {

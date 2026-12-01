@@ -108,6 +108,8 @@ pub struct SignOptions {
     /// `.<team ID>` added (how some other tools sign). Lets Signer upgrade an
     /// install signed that way. Ignored when `exact_bundle_id` is set.
     pub keep_info_bundle_id: bool,
+    /// Sign with this .p12 + profiles instead of the Apple ID (no Apple servers).
+    pub certificate: Option<crate::certsign::CertificateSigning>,
 }
 
 impl SignOptions {
@@ -134,6 +136,7 @@ impl SignOptions {
             share_main_app_id: false,
             exact_bundle_id: false,
             keep_info_bundle_id: false,
+            certificate: None,
         }
     }
 }
@@ -151,6 +154,8 @@ pub struct SignedApp {
     /// Unix seconds; when the provisioning profile expires.
     pub expires_at: i64,
     pub has_icon: bool,
+    /// Things the user should know (e.g. a capability the profile lacks).
+    pub warnings: Vec<String>,
 }
 
 /// Implemented in Swift; called from a background thread.
@@ -325,7 +330,7 @@ pub fn inspect_ipa(path: String) -> Result<IpaInfo, CoreError> {
 // ---------- bundle edits before signing ----------
 
 /// Every nested bundle (.appex / .app) under `dir`, any depth, skipping Frameworks.
-fn nested_bundles(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn nested_bundles(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -837,6 +842,53 @@ async fn sign_inner(
         blocking(move || crate::tweaks::inject(&app_dir, &kept).map(|_| ())).await?;
     }
 
+    let (signed_dir, warnings) = match options.certificate.as_ref() {
+        Some(signing) => {
+            progress.update(0.3, "Signing with certificate".into());
+            let warnings = crate::certsign::sign_with_certificate(&app_dir, signing, options).await?;
+            (app_dir.clone(), warnings)
+        }
+        None => (sign_with_apple_id(&app_dir, team_id, options, progress.clone(), cert_handler).await?, Vec::new()),
+    };
+
+    progress.update(0.88, "Packaging".into());
+    {
+        let app_root = app_root.to_path_buf();
+        blocking(move || package_ipa(&app_root, &app_root.join("signed.ipa"))).await?;
+    }
+
+    let signed_info = read_plist(&signed_dir.join("Info.plist"))?;
+    let expires_at = fs::read(signed_dir.join("embedded.mobileprovision"))
+        .ok()
+        .and_then(|p| profile_expiry(&p))
+        .unwrap_or(0);
+
+    let app = SignedApp {
+        id: id.to_string(),
+        name: display_name(&signed_info).unwrap_or_else(|| original_bundle_id.clone()),
+        original_bundle_id,
+        bundle_id: string(&signed_info, "CFBundleIdentifier").unwrap_or_default(),
+        version: string(&signed_info, "CFBundleShortVersionString"),
+        app_dir_name: signed_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        expires_at,
+        has_icon,
+        warnings,
+    };
+    progress.update(1.0, "Done".into());
+    tracing::info!("Signed {} as {}", app.name, app.bundle_id);
+    Ok(app)
+}
+
+/// The Apple ID path: App IDs, capabilities and profiles from Apple, signed by
+/// isideload. Returns the signed app folder.
+async fn sign_with_apple_id(
+    app_dir: &Path,
+    team_id: &str,
+    options: &SignOptions,
+    progress: Arc<dyn SignProgress>,
+    cert_handler: Arc<dyn CertificateLimitHandler>,
+) -> Result<PathBuf, CoreError> {
+    let app_dir = app_dir.to_path_buf();
     // Developer session + team from the signed-in account.
     let (dev, team, email) = {
         let guard = SESSION.lock().await;
@@ -922,31 +974,7 @@ async fn sign_inner(
         tracing::warn!("{special:?} detected: it may need a pairing file injected, which isn't supported yet");
     }
 
-    progress.update(0.88, "Packaging".into());
-    {
-        let app_root = app_root.to_path_buf();
-        blocking(move || package_ipa(&app_root, &app_root.join("signed.ipa"))).await?;
-    }
-
-    let signed_info = read_plist(&signed_dir.join("Info.plist"))?;
-    let expires_at = fs::read(signed_dir.join("embedded.mobileprovision"))
-        .ok()
-        .and_then(|p| profile_expiry(&p))
-        .unwrap_or(0);
-
-    let app = SignedApp {
-        id: id.to_string(),
-        name: display_name(&signed_info).unwrap_or_else(|| original_bundle_id.clone()),
-        original_bundle_id,
-        bundle_id: string(&signed_info, "CFBundleIdentifier").unwrap_or_default(),
-        version: string(&signed_info, "CFBundleShortVersionString"),
-        app_dir_name: signed_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-        expires_at,
-        has_icon,
-    };
-    progress.update(1.0, "Done".into());
-    tracing::info!("Signed {} as {}", app.name, app.bundle_id);
-    Ok(app)
+    Ok(signed_dir)
 }
 
 #[cfg(test)]

@@ -201,6 +201,7 @@ private struct SignOptionsForm: View {
     @State private var pickingTweaks = false
     @State private var tweakError: String?
     @State private var appliedDefaults = false
+    @State private var certificates = CertificateStore.shared
     @State private var network = NetworkStatus.shared
     /// Options turned on because the app's own entitlements ask for them.
     @State private var detected: [String] = []
@@ -238,6 +239,7 @@ private struct SignOptionsForm: View {
                 }
             }
 
+            signingSection
             iconSection
             identitySection
             compatibilitySection
@@ -340,19 +342,46 @@ private struct SignOptionsForm: View {
         }
     }
 
+    private var signingSection: some View {
+        Section {
+            Picker("Sign with", selection: $custom.certificateId) {
+                Text("Apple ID").tag(String?.none)
+                ForEach(certificates.certificates) { cert in
+                    Text(cert.name).tag(Optional(cert.id))
+                }
+            }
+            .pickerStyle(.menu)
+        } footer: {
+            if let cert = certificates.certificate(custom.certificateId) {
+                if cert.profiles.isEmpty {
+                    Text("This certificate has no profiles yet. Add them on Account → Certificates.").foregroundStyle(.red)
+                } else {
+                    Text("Signs on this iPhone with \(cert.name) and its \(cert.profiles.count) profile\(cert.profiles.count == 1 ? "" : "s"). Capabilities come from the profile.")
+                }
+            } else if certificates.certificates.isEmpty {
+                Text("To sign with a .p12 and .mobileprovision instead, import them on Account → Certificates.")
+            }
+        }
+    }
+
     private var identitySection: some View {
         Section {
             LabeledField("Name", text: $custom.customName, placeholder: info.name)
             LabeledField("Bundle ID", text: $custom.customBundleId, placeholder: info.bundleId, monospaced: true)
             LabeledField("Version", text: $custom.customVersion, placeholder: info.version ?? "1.0", keyboard: .decimalPad)
             LabeledField("Build", text: $custom.customBuild, placeholder: "Original", keyboard: .numbersAndPunctuation)
-            Picker("Bundle ID mode", selection: $custom.bundleIdMode) {
-                ForEach(Customization.BundleIdMode.allCases) { Text($0.title).tag($0) }
+            if custom.certificateId == nil {
+                Picker("Bundle ID mode", selection: $custom.bundleIdMode) {
+                    ForEach(Customization.BundleIdMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
             }
-            .pickerStyle(.menu)
         } header: {
             Text("Identity")
         } footer: {
+            if custom.certificateId != nil {
+                Text("With a certificate the app keeps \(exactPreview), unless its profile is for one specific App ID; then it takes that ID.")
+            } else {
             switch custom.bundleIdMode {
             case .addTeamId:
                 Text("Leave blank to keep the originals. Signs as \(exactPreview).\(teamSuffix), so it never clashes with other copies; extensions follow the new ID.")
@@ -360,6 +389,7 @@ private struct SignOptionsForm: View {
                 Text("Bundle ID and App ID are both \(exactPreview), so it replaces an app installed with that ID (for example one built in Xcode) and keeps its data. Fails if another developer team owns the ID.")
             case .exactTeamAppId:
                 Text("The app keeps \(exactPreview) but its App ID is \(exactPreview).\(teamSuffix). Use this to update an app another tool installed this way, keeping its data.")
+            }
             }
         }
     }
@@ -452,10 +482,10 @@ private struct SignOptionsForm: View {
                 Button(signButtonTitle) { sign() }
                     .frame(maxWidth: .infinity)
                     .fontWeight(.semibold)
-                    .disabled(teamId == nil)
+                    .disabled(teamId == nil && custom.certificateId == nil)
             }
         } footer: {
-            if teamId == nil {
+            if teamId == nil && custom.certificateId == nil {
                 Text("Sign in on the Account tab first.")
             } else if !portal.hasPairingFile {
                 Text("Import a pairing file on the Account tab to install straight to this iPhone.")
@@ -481,13 +511,21 @@ private struct SignOptionsForm: View {
     }
 
     private func sign() {
-        guard let teamId, let file else { return }
+        guard let file else { return }
+        var certificate: CertificateSigning?
+        if let certId = custom.certificateId {
+            guard let signing = certificates.signing(for: certId) else { return }
+            certificate = signing
+        } else if teamId == nil {
+            return
+        }
         let icons = iconImage.map(IconRenderer.images(from:)) ?? []
-        let options = custom.signOptions(icons: icons, deviceUdid: portal.udid, deviceName: portal.deviceName)
+        let options = custom.signOptions(icons: icons, deviceUdid: portal.udid, deviceName: portal.deviceName,
+                                         certificate: certificate)
         let saved = custom
         Task {
             await signer.sign(
-                info: info, file: file, teamId: teamId, options: options,
+                info: info, file: file, teamId: teamId ?? "", options: options,
                 customization: saved, portal: portal, library: library)
             // Without Wi-Fi the install has to wait until Cellular Data is off.
             if case .done(let app) = signer.state, portal.hasPairingFile, NetworkStatus.shared.onWiFi {
@@ -622,6 +660,16 @@ private struct SignedResultView: View {
                 }
                 .padding(.vertical, 4)
                 LabeledContent("Expires", value: app.expiresAt.formatted(date: .abbreviated, time: .omitted))
+            }
+
+            if !signer.lastWarnings.isEmpty {
+                Section {
+                    ForEach(signer.lastWarnings, id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
             }
 
             InstallSection(app: app)
