@@ -11,6 +11,7 @@ use tokio::runtime::Runtime;
 use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, Layer};
 
 mod auth;
+mod certstatus;
 mod device;
 mod devportal;
 mod logging;
@@ -24,6 +25,7 @@ pub use auth::{
     AccountInfo, TeamInfo, TrustedPhone, TwoFactorAction, TwoFactorHandler, TwoFactorMethod,
     TwoFactorPrompt, current_account, default_anisette_url, sign_in, sign_out,
 };
+pub use certstatus::{CertificateState, CertificateStatus, apple_id_certificate_status, certificate_status};
 pub use device::{DeviceInfo, PairingKind, check_device, install_signed_app};
 pub use devportal::{
     PortalAppGroup, PortalAppId, PortalCertificateDetail, PortalDevice, PortalFeature, PortalProfile,

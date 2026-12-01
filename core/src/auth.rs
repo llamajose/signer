@@ -264,3 +264,18 @@ pub async fn sign_out() {
 pub async fn current_account() -> Option<AccountInfo> {
     SESSION.lock().await.as_ref().map(|s| s.info.clone())
 }
+
+/// Forgets the saved anisette device data for one server, so Apple sees a new
+/// device there next time (one 2FA prompt). Certificates and the saved
+/// login are untouched.
+#[uniffi::export]
+pub fn reset_anisette_state(server_url: String) -> Result<(), CoreError> {
+    use isideload::util::storage::SideloadingStorage;
+    let store = crate::core()?.secure_store.clone();
+    let url = normalize_url(&server_url);
+    ScopedStorage::anisette(store, &url)
+        .delete(isideload::anisette::remote_v3::ANISETTE_STATE_KEY)
+        .map_err(|e| CoreError::internal(format!("Couldn't reset: {e}")))?;
+    tracing::info!("Reset anisette device data for {url}");
+    Ok(())
+}

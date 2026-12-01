@@ -153,6 +153,27 @@ impl CertificateIdentity {
         })
     }
 
+    /// Signer patch: the team's certificate that matches the stored private
+    /// key, without requesting a new one. `None` if there isn't one (for
+    /// example because it was revoked).
+    pub async fn existing(
+        machine_name: &str,
+        apple_email: &str,
+        developer_session: &mut DeveloperSession,
+        team: &DeveloperTeam,
+        storage: &dyn SideloadingStorage,
+    ) -> Result<Option<Self>, Report> {
+        let pr = Self::retrieve_private_key(apple_email, storage).await?;
+        Ok(Self::find_matching(&pr, machine_name, developer_session, team)
+            .await?
+            .map(|(cert, x509_cert)| Self {
+                machine_id: cert.machine_id.clone().unwrap_or_default(),
+                machine_name: cert.machine_name.clone().unwrap_or_default(),
+                certificate: x509_cert,
+                private_key: pr,
+            }))
+    }
+
     pub fn profile_to_certificate_chain(
         &self,
         profile: &ProvisioningProfile,

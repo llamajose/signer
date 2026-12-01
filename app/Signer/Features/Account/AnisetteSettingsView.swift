@@ -4,6 +4,19 @@ struct AnisetteSettingsView: View {
     @Environment(AccountModel.self) private var account
     @State private var customURL = ""
     @State private var addError: String?
+    @State private var resetTarget: ResetTarget?
+    @State private var resetMessage: String?
+
+    private enum ResetTarget: Identifiable {
+        case server(AnisetteServers.Server)
+        case all
+        var id: String {
+            switch self {
+            case .server(let server): server.url
+            case .all: "*"
+            }
+        }
+    }
 
     private var servers: AnisetteServers { account.anisette }
 
@@ -17,6 +30,10 @@ struct AnisetteSettingsView: View {
                         account.anisetteURL = server.url
                     }
                     .deleteDisabled(AnisetteServers.same(server.url, account.anisetteURL))
+                    .swipeActions(edge: .leading) {
+                        Button("Reset", systemImage: "arrow.counterclockwise") { resetTarget = .server(server) }
+                            .tint(.orange)
+                    }
                 }
                 .onDelete { offsets in
                     for index in offsets { servers.remove(servers.servers[index]) }
@@ -29,6 +46,25 @@ struct AnisetteSettingsView: View {
                     Text(error).foregroundStyle(.red)
                 } else {
                     Text("Tap a server to use it. Changes take effect on the next sign-in.")
+                }
+            }
+
+            Section {
+                Button("Reset Device Data for \(servers.name(for: account.anisetteURL))", systemImage: "arrow.counterclockwise") {
+                    if let server = servers.servers.first(where: { AnisetteServers.same($0.url, account.anisetteURL) }) {
+                        resetTarget = .server(server)
+                    }
+                }
+                Button("Reset Device Data for All Servers", systemImage: "trash", role: .destructive) {
+                    resetTarget = .all
+                }
+            } header: {
+                Text("Device Data")
+            } footer: {
+                if let resetMessage {
+                    Text(resetMessage)
+                } else {
+                    Text("Each server keeps its own device data. Resetting makes Apple see a new device on that server: the next sign-in asks for a 2FA code once. Fixes errors like -22410. Swipe right on a server to reset just that one.")
                 }
             }
 
@@ -79,6 +115,14 @@ struct AnisetteSettingsView: View {
             }
         }
         .navigationTitle("Anisette Server")
+        .confirmationDialog(resetTitle, isPresented: Binding(
+            get: { resetTarget != nil }, set: { if !$0 { resetTarget = nil } }
+        ), titleVisibility: .visible) {
+            Button("Reset", role: .destructive) { performReset() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Apple will ask for a 2FA code the next time you sign in with \(resetTargetName).")
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -90,6 +134,38 @@ struct AnisetteSettingsView: View {
         }
         .refreshable { await servers.checkAll() }
         .task { await servers.checkAll() }
+    }
+
+    private var resetTargetName: String {
+        switch resetTarget {
+        case .server(let server): server.name
+        case .all: "any server"
+        case nil: ""
+        }
+    }
+
+    private var resetTitle: String {
+        switch resetTarget {
+        case .all: "Reset device data for all servers?"
+        default: "Reset device data for \(resetTargetName)?"
+        }
+    }
+
+    private func performReset() {
+        guard let target = resetTarget else { return }
+        resetTarget = nil
+        do {
+            switch target {
+            case .server(let server):
+                try servers.resetDeviceData(server.url)
+                resetMessage = "Reset \(server.name). Sign in again to set it up (expect a 2FA code)."
+            case .all:
+                try servers.resetAllDeviceData()
+                resetMessage = "Reset all servers. Sign in again to set up the one you use (expect a 2FA code)."
+            }
+        } catch {
+            resetMessage = PortalModel.message(for: error) ?? "Couldn't reset."
+        }
     }
 
     private func addCustom() {

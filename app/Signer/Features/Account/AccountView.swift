@@ -36,6 +36,7 @@ struct AccountView: View {
 
                 Section {
                     CertificateRow(teamId: teamId)
+                    CertificateStatusRow(teamId: teamId)
                     Button {
                         importingPairing = true
                     } label: {
@@ -170,6 +171,40 @@ extension AccountView {
             return "\(available) of \(max) left this week"
         }
         return "\(usage.registered) registered"
+    }
+}
+
+/// Apple's answer about the certificate (OCSP): valid, revoked, expired, gone.
+private struct CertificateStatusRow: View {
+    @State private var checker = CertificateChecker.shared
+    let teamId: String?
+
+    var body: some View {
+        Button {
+            Task { await checker.check(teamId: teamId) }
+        } label: {
+            LabeledContent {
+                if checker.isChecking {
+                    ProgressView()
+                } else if let status = checker.status {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(CertificateChecker.title(status.state))
+                            .foregroundStyle(CertificateChecker.color(status.state))
+                        if let checked = checker.lastChecked {
+                            Text("Checked " + checked.formatted(.relative(presentation: .named)))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    Text(teamId == nil ? "Sign in first" : "Check").foregroundStyle(.secondary)
+                }
+            } label: {
+                Label("Certificate status", systemImage: "checkmark.shield")
+            }
+        }
+        .tint(.primary)
+        .disabled(teamId == nil || checker.isChecking)
+        .task(id: teamId) { await checker.checkIfStale(teamId: teamId) }
     }
 }
 
@@ -348,6 +383,7 @@ private struct SignedInSection: View {
                 Task {
                     await account.logout()
                     portal.signedOut()
+                    CertificateChecker.shared.signedOut()
                     devPortal.signedOut()
                 }
             }

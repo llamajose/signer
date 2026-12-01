@@ -26,6 +26,14 @@ struct AppsView: View {
                     }
                 }
 
+                if CertificateChecker.shared.needsAttention {
+                    Section {
+                        CertificateWarningCard()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+
                 if library.apps.isEmpty {
                     Section {
                         EmptyLibrary()
@@ -114,6 +122,9 @@ struct AppsView: View {
             }
             .animation(.default, value: refresher.lastSummary)
             .onAppear { portal.refreshVPN() }
+            .task(id: account.account?.teams.first?.teamId) {
+                await CertificateChecker.shared.checkIfStale(teamId: account.account?.teams.first?.teamId)
+            }
             .task { await sources.refreshAll(force: false) }
             .task {
                 while !Task.isCancelled {

@@ -117,6 +117,19 @@ final class AnisetteServers {
         }
     }
 
+    // MARK: Device data
+
+    /// Forgets the saved device data for one server; Apple sees a new device
+    /// there next time (one 2FA prompt).
+    func resetDeviceData(_ url: String) throws {
+        try resetAnisetteState(serverUrl: url)
+        LogStore.shared.append(level: .info, target: "anisette", message: "Reset device data for \(name(for: url))")
+    }
+
+    func resetAllDeviceData() throws {
+        for server in servers { try resetDeviceData(server.url) }
+    }
+
     // MARK: Health
 
     func checkAll() async {
