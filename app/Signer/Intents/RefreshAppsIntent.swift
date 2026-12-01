@@ -35,5 +35,15 @@ struct SignerShortcuts: AppShortcutsProvider {
             phrases: ["Launch \(\.$app) with JIT in \(.applicationName)", "Enable JIT with \(.applicationName)"],
             shortTitle: "Launch with JIT",
             systemImageName: "bolt.fill")
+        AppShortcut(
+            intent: CheckForUpdatesIntent(),
+            phrases: ["Check for updates in \(.applicationName)"],
+            shortTitle: "Check for Updates",
+            systemImageName: "arrow.down.circle")
+        AppShortcut(
+            intent: UpdateAllAppsIntent(),
+            phrases: ["Update all apps in \(.applicationName)"],
+            shortTitle: "Update All Apps",
+            systemImageName: "square.and.arrow.down.on.square")
     }
 }
