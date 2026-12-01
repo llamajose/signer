@@ -9,6 +9,7 @@ struct TweakRepoBrowser: View {
     @State private var repos = TweakRepos.shared
     @State private var search = ""
     @State private var repoFilter: String?
+    @AppStorage("tweakRepoAnyAppOnly") private var anyAppOnly = false
     @State private var adding: String?
     @State private var addError: String?
     @State private var managing = false
@@ -17,6 +18,7 @@ struct TweakRepoBrowser: View {
         let query = search.trimmingCharacters(in: .whitespaces)
         return repos.listings.filter { listing in
             if let repoFilter, listing.repoUrl != repoFilter { return false }
+            if anyAppOnly, !TweakRepos.anyApp.contains(listing.package.id) { return false }
             guard !query.isEmpty else { return true }
             let p = listing.package
             return p.name.localizedCaseInsensitiveContains(query)
@@ -43,6 +45,16 @@ struct TweakRepoBrowser: View {
                     }
                 }
 
+                Section {
+                    Picker("Show", selection: $anyAppOnly) {
+                        Text("All Tweaks").tag(false)
+                        Text("Works in Any App").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+
                 let listings = shown
                 Section {
                     if listings.isEmpty {
@@ -57,7 +69,11 @@ struct TweakRepoBrowser: View {
                         row(listing)
                     }
                 } footer: {
-                    Text("Only free rootless (arm64) packages are listed. Tweaks made for SpringBoard or other system apps won't work inside a sideloaded app.")
+                    if anyAppOnly {
+                        Text("Checked to load into any app and work inside it: 120 Hz, music, touches, logs, scrolling, web dark mode, text menu and keyboard tweaks. They run only in the app you add them to, with default settings.")
+                    } else {
+                        Text("Only free rootless (arm64) packages are listed. Tweaks made for SpringBoard or other system apps won't work inside a sideloaded app.")
+                    }
                 }
             }
             .searchable(text: $search, prompt: "Search tweaks")
@@ -112,7 +128,16 @@ struct TweakRepoBrowser: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(p.name).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(p.name).font(.body.weight(.medium)).lineLimit(1)
+                    if TweakRepos.anyApp.contains(p.id) {
+                        Text("Any App")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.green.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.green)
+                    }
+                }
                 if let description = p.description, !description.isEmpty {
                     Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }

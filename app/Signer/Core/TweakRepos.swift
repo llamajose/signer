@@ -25,6 +25,24 @@ final class TweakRepos {
         "https://level3tjg.me/repo",
     ]
 
+    /// Tweaks checked to load into any app and still do something inside a
+    /// single sideloaded app (their filter is UIKit, not a system process).
+    static let anyApp: Set<String> = [
+        "com.ps.cahighfps",                     // 120 Hz in apps capped at 60
+        "com.mikey820.pleasedontstopthemusic",  // app won't pause your music
+        "com.dvntm.showmytouches",              // shows taps on screen
+        "abdullah.nslogviewer",                 // in-app log console
+        "com.level3tjg.adaptivescrollbar",      // scroll bar follows your thumb
+        "com.foxfort.deluminator",              // dark mode for web content
+        "com.foxfort.dimage",                   // dims bright images
+        "eg.anubistweaks.neatmenu",             // trims the text menu
+        "com.lclrc.hammerit",                   // text tools + translate in the menu
+        "jp.r-plus.anykeytrackpad",             // keyboard trackpad from any key
+        "com.ps.smoothkb",                      // keyboard fade animation
+        "com.ps.smoothcursorios13",             // smooth text cursor
+        "com.ps.emozoom",                       // bigger emoji on the keyboard
+    ]
+
     /// Dependencies the injector already covers (hooking runtime, OS) or that
     /// mean nothing inside an app.
     private static let provided: Set<String> = [
