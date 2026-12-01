@@ -22,6 +22,10 @@ and rootless `.deb`) that shows an alert when it loads.
 - [idevice](https://github.com/jkcoxson/idevice) (MIT): device communication, RemotePairing tunnel
 - [ElleKit](https://github.com/evelyneee/ellekit) (BSD-3-Clause): bundled as `core/assets/libellekit.dylib`
   (built by `scripts/build-ellekit.sh`); license in `core/assets/ELLEKIT-LICENSE.txt`
+- [apple-codesign-quick](https://github.com/Dadoum/apple-crates) (LGPL-2.1-or-later): bundle code signing
+
+isideload and apple-codesign-quick are vendored under `vendor/` with small patches; see
+[`vendor/README.md`](vendor/README.md) for what changed. Their licenses are in each folder.
 
 ## Disclaimers
 
@@ -66,6 +70,9 @@ cd app && xcodegen             # generates Signer.xcodeproj
 open Signer.xcodeproj
 ```
 
+`app/project.yml` sets `DEVELOPMENT_TEAM` to the author's team. Change it to your own team ID
+(Xcode → Settings → Accounts) before building.
+
 Re-run `build-core.sh` after any change under `core/`, and `xcodegen` after adding or removing Swift files. `PROFILE=dev ./scripts/build-core.sh` builds faster for iteration.
 
 ## Testing the sign-in path from the Mac
@@ -104,5 +111,17 @@ The sign-in smoke test runs the same Rust sign-in code the app uses (anisette pr
 - [x] Installing without Wi-Fi: guided cellular workaround (Cellular Data off while installing, back on once uploading)
 - [x] Background downloads and Download from Link (`signer://install?url=`)
 - [x] Full-speed downloads while Signer is open, handed to a background session (HTTP Range) when you leave and taken back when you return; speed + time left; Live Activity in the Dynamic Island and on the Lock Screen
+- [x] Reset anisette device data (per server or all)
+- [x] Certificate status: checks Apple's OCSP responder and warns when the signing certificate is revoked or expired
+- [x] Launch with JIT through [StikDebug](https://github.com/StephenDev0/StikDebug) (`stikdebug://enable-jit`)
+- [x] Shortcuts actions: Install from URL, Get Source App, Refresh App, Check for Updates, Update All Apps, Launch with JIT
+- [x] Auto-update apps from sources (per app, optional Wi-Fi only), in the foreground and in background refresh
+- [x] Sign with your own `.p12` + `.mobileprovision` (development, ad hoc or enterprise) instead of an Apple ID
+- [x] Tweak repos: browse Cydia/Sileo repos (zst/xz/bz2/gz), free rootless packages only, dependencies added automatically, warning when a tweak targets another app, "Works in Any App" filter
+
+## License
+
+Signer's own code is under the [MIT License](LICENSE). Vendored and bundled third-party code
+keeps its own license (see above).
 
 Uses private Apple developer APIs via isideload. Use at your own risk.
