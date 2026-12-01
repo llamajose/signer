@@ -40,6 +40,8 @@ final class SourcesModel {
     var openRequest: URL?
     /// Error from the last signer:// link, shown as an alert.
     var linkError: String?
+    /// Set to a SourceApp.id to open that app's page on the Sources tab.
+    var openAppRequest: String?
 
     @ObservationIgnored private var lastRefresh: Date?
     @ObservationIgnored private let model: AppModel
@@ -62,6 +64,14 @@ final class SourcesModel {
     var allApps: [SourceApp] {
         urls.compactMap { sources[$0] }.flatMap(\.apps)
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Opens StikDebug's page if a source has it; otherwise the Sources tab.
+    func showStikDebug() {
+        model.selectedTab = .sources
+        openAppRequest = allApps.first {
+            $0.bundleIdentifier.caseInsensitiveCompare(JITLauncher.stikDebugBundleId) == .orderedSame
+        }?.id
     }
 
     func app(withID id: String) -> SourceApp? {

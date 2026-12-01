@@ -27,6 +27,9 @@ targets:
       properties:
         CFBundleDisplayName: Signer
         NSSupportsLiveActivities: true
+        LSApplicationQueriesSchemes:
+          - stikdebug
+          - stikjit
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         LSSupportsOpeningDocumentsInPlace: false

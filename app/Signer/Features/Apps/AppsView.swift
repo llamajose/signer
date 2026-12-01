@@ -10,6 +10,7 @@ struct AppsView: View {
     @Environment(SourcesModel.self) private var sources
     @Environment(SignModel.self) private var signer
     @State private var network = NetworkStatus.shared
+    @State private var stikDebugMissing = false
 
     private var isReady: Bool {
         account.account != nil && portal.hasPairingFile && portal.udid != nil && portal.vpnConnected
@@ -73,6 +74,7 @@ struct AppsView: View {
                                     }
                                 }
                                 .contextMenu {
+                                    Button("Launch with JIT", systemImage: "bolt.fill") { launchWithJIT(app) }
                                     Button("Edit & Re-sign", systemImage: "slider.horizontal.3") { edit(app) }
                                         .disabled(busy(app) || signer.isBusy)
                                     if let update = sources.availableUpdate(for: app) {
@@ -121,6 +123,12 @@ struct AppsView: View {
                 }
             }
             .animation(.default, value: refresher.lastSummary)
+            .alert("StikDebug isn't installed", isPresented: $stikDebugMissing) {
+                Button("Get StikDebug") { sources.showStikDebug() }
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Signer enables JIT through StikDebug. Install it, import your pairing file in it once, then try again.")
+            }
             .onAppear { portal.refreshVPN() }
             .task(id: account.account?.teams.first?.teamId) {
                 await CertificateChecker.shared.checkIfStale(teamId: account.account?.teams.first?.teamId)
@@ -141,6 +149,12 @@ struct AppsView: View {
 
     private func refresh(_ app: LibraryApp) {
         Task { await refresher.refresh(app) }
+    }
+
+    private func launchWithJIT(_ app: LibraryApp) {
+        Task {
+            if await JITLauncher.launch(app) == .stikDebugMissing { stikDebugMissing = true }
+        }
     }
 
     private func edit(_ app: LibraryApp) {

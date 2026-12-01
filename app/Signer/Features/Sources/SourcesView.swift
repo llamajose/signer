@@ -130,6 +130,11 @@ struct SourcesView: View {
                 }
             }
             .task { await sources.refreshAll(force: false) }
+            .onChange(of: sources.openAppRequest) { _, id in
+                guard let id else { return }
+                path = [.app(id)]
+                sources.openAppRequest = nil
+            }
             .onChange(of: sources.openRequest) { _, url in
                 guard let url else { return }
                 path = [.source(url)]

@@ -30,5 +30,10 @@ struct SignerShortcuts: AppShortcutsProvider {
             phrases: ["Refresh apps in \(.applicationName)", "Refresh \(.applicationName) apps"],
             shortTitle: "Refresh Apps",
             systemImageName: "arrow.clockwise")
+        AppShortcut(
+            intent: LaunchWithJITIntent(),
+            phrases: ["Launch \(\.$app) with JIT in \(.applicationName)", "Enable JIT with \(.applicationName)"],
+            shortTitle: "Launch with JIT",
+            systemImageName: "bolt.fill")
     }
 }
