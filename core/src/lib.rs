@@ -18,6 +18,7 @@ mod devportal;
 mod logging;
 mod macho;
 mod portal;
+mod repos;
 mod signing;
 mod storage;
 mod tweaks;
@@ -26,6 +27,7 @@ pub use auth::{
     AccountInfo, TeamInfo, TrustedPhone, TwoFactorAction, TwoFactorHandler, TwoFactorMethod,
     TwoFactorPrompt, current_account, default_anisette_url, sign_in, sign_out,
 };
+pub use repos::{RepoIndex, RepoPackage, download_repo_package, fetch_repo, tweak_targets};
 pub use certsign::{CertificateSigning, ImportedCertificate, ProfileInfo, ProfileKind, read_mobileprovision, read_p12};
 pub use certstatus::{CertificateState, CertificateStatus, apple_id_certificate_status, certificate_status};
 pub use device::{DeviceInfo, PairingKind, check_device, install_signed_app};

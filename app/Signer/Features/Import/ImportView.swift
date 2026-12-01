@@ -200,6 +200,8 @@ private struct SignOptionsForm: View {
     @State private var pickingIconFile = false
     @State private var pickingTweaks = false
     @State private var tweakError: String?
+    @State private var browsingRepos = false
+    @State private var tweakNotes: [String] = []
     @State private var appliedDefaults = false
     @State private var certificates = CertificateStore.shared
     @State private var network = NetworkStatus.shared
@@ -297,6 +299,14 @@ private struct SignOptionsForm: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             if let data = try? Data(contentsOf: url), let image = UIImage(data: data) { setIcon(image) }
+        }
+        .sheet(isPresented: $browsingRepos) {
+            TweakRepoBrowser(bundleId: info.bundleId) { result in
+                tweakError = nil
+                let existing = Set(custom.tweaks.map(\.name))
+                custom.tweaks.append(contentsOf: result.tweaks.filter { !existing.contains($0.name) })
+                tweakNotes = result.notes
+            }
         }
         .fileImporter(isPresented: $pickingTweaks, allowedContentTypes: TweakFile.types,
                       allowsMultipleSelection: true) { result in
@@ -460,11 +470,17 @@ private struct SignOptionsForm: View {
             Button { pickingTweaks = true } label: {
                 Label("Add Tweak", systemImage: "plus.circle")
             }
+            Button { browsingRepos = true } label: {
+                Label("Browse Repos", systemImage: "shippingbox")
+            }
         } header: {
             Text("Tweaks")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if let tweakError { Text(tweakError).foregroundStyle(.red) }
+                ForEach(tweakNotes, id: \.self) { note in
+                    Label(note, systemImage: "info.circle").foregroundStyle(.orange)
+                }
                 Text(".dylib, .deb, .framework or .zip. CydiaSubstrate is replaced with the bundled ElleKit. Objective-C hooks work without a jailbreak; tweaks that patch C functions usually need JIT. App Store apps must be decrypted first.")
             }
         }

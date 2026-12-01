@@ -10,6 +10,7 @@ name = "signer_core"
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+bzip2-rs = "0.1"
 p12-keystore = { package = "isideload-p12-keystore", version = "0.3.0-rc4" }
 apple-codesign-quick = "0.1"
 rsa = "0.9"

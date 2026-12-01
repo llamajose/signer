@@ -113,7 +113,7 @@ fn items_from_files(files: Vec<(String, Vec<u8>)>, source: &str) -> Vec<Item> {
     items
 }
 
-fn decompress(name: &str, data: &[u8]) -> Result<Vec<u8>, CoreError> {
+pub(crate) fn decompress(name: &str, data: &[u8]) -> Result<Vec<u8>, CoreError> {
     let mut out = Vec::new();
     if name.ends_with(".gz") {
         flate2::read::GzDecoder::new(data).read_to_end(&mut out).map_err(CoreError::internal)?;
@@ -135,7 +135,7 @@ fn decompress(name: &str, data: &[u8]) -> Result<Vec<u8>, CoreError> {
 }
 
 /// Reads data.tar.* out of a .deb (an `ar` archive).
-fn deb_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, CoreError> {
+pub(crate) fn deb_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, CoreError> {
     if !bytes.starts_with(b"!<arch>\n") {
         return Err(err("That .deb isn't a valid Debian package."));
     }
