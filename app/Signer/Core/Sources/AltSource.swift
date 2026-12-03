@@ -28,8 +28,22 @@ struct SourceApp: Identifiable, Hashable {
     var entitlements: [String]
     /// Info.plist privacy key → the app's explanation.
     var privacy: [String: String]
+    /// AltStore category ("games", "utilities", …), when the source sets one.
+    var category: String? = nil
+    /// Oldest version date: the closest thing sources have to "date added".
+    var addedDate: Date? = nil
+    /// Newest version date.
+    var updatedDate: Date? = nil
+    /// Lowercased name, developer and bundle ID, for fast search.
+    var searchText: String = ""
+    /// Case- and accent-folded name, for fast sorting.
+    var sortName: String = ""
 
     var latest: SourceVersion? { versions.first }
+
+    func matches(_ lowercasedQuery: String) -> Bool {
+        lowercasedQuery.isEmpty || searchText.contains(lowercasedQuery)
+    }
 }
 
 struct SourceVersion: Identifiable, Hashable {
@@ -107,19 +121,26 @@ enum AltSourceParser {
             }
         }
 
+        let dates = versions.compactMap(\.date)
+        let developer = string(raw["developerName"])
         return SourceApp(
             sourceURL: sourceURL,
             sourceName: sourceName,
             name: name,
             bundleIdentifier: bundleId,
-            developerName: string(raw["developerName"]),
+            developerName: developer,
             subtitle: string(raw["subtitle"]),
             description: string(raw["localizedDescription"]) ?? string(raw["description"]),
             iconURL: link(raw["iconURL"]),
             screenshots: screenshots(raw),
             versions: versions,
             entitlements: entitlements,
-            privacy: privacy)
+            privacy: privacy,
+            category: string(raw["category"])?.lowercased(),
+            addedDate: dates.min(),
+            updatedDate: dates.max(),
+            searchText: [name, developer ?? "", bundleId].joined(separator: "\n").lowercased(),
+            sortName: name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil))
     }
 
     private static func version(

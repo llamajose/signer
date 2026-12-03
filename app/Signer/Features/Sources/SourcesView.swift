@@ -3,25 +3,19 @@ import SwiftUI
 enum SourceRoute: Hashable {
     case source(URL)
     case app(String)
+    case allApps
 }
 
 struct SourcesView: View {
     @Environment(SourcesModel.self) private var sources
     @State private var path: [SourceRoute] = []
     @State private var search = ""
+    @State private var query = ""
     @State private var adding = false
     @State private var newURL = ""
     @State private var isAdding = false
     @State private var addError: String?
 
-    private var results: [SourceApp] {
-        let query = search.trimmed
-        return sources.allApps.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-                || ($0.developerName?.localizedCaseInsensitiveContains(query) ?? false)
-                || $0.bundleIdentifier.localizedCaseInsensitiveContains(query)
-        }
-    }
 
     var body: some View {
         @Bindable var sources = sources
@@ -71,28 +65,58 @@ struct SourcesView: View {
                     }
 
                     if !sources.allApps.isEmpty {
-                        Section("All Apps") {
-                            ForEach(sources.allApps) { app in
-                                NavigationLink(value: SourceRoute.app(app.id)) {
-                                    SourceAppRow(app: app)
+                        Section {
+                            NavigationLink(value: SourceRoute.allApps) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "square.grid.2x2.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(Color.accentColor)
+                                        .frame(width: 40, height: 40)
+                                        .background(Color.accentColor.opacity(0.15),
+                                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("All Apps").font(.headline)
+                                        Text("\(sources.allApps.count) apps · sort and filter")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
-                    Section {
-                        ForEach(results) { app in
-                            NavigationLink(value: SourceRoute.app(app.id)) {
-                                SourceAppRow(app: app)
+
+                    if !sources.recentlyAdded.isEmpty {
+                        Section {
+                            ForEach(sources.recentlyAdded.prefix(10)) { app in
+                                NavigationLink(value: SourceRoute.app(app.id)) {
+                                    SourceAppRow(app: app, showsDate: true)
+                                }
                             }
+                        } header: {
+                            Text("Recently Added")
                         }
-                    } footer: {
-                        if results.isEmpty { Text("No apps match “\(search.trimmed)”.") }
+                    }
+                } else {
+                    FilteredSourceApps(apps: sources.allApps, query: query, sort: .name,
+                                       filter: SourceAppFilter()) { results in
+                        Section {
+                            ForEach(results) { app in
+                                NavigationLink(value: SourceRoute.app(app.id)) {
+                                    SourceAppRow(app: app)
+                                }
+                            }
+                        } footer: {
+                            if results.isEmpty, !query.isEmpty { Text("No apps match “\(query.trimmed)”.") }
+                        }
                     }
                 }
             }
             .navigationTitle("Sources")
             .searchable(text: $search, prompt: "Search apps")
+            .task(id: search) {
+                if !search.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
+                guard !Task.isCancelled else { return }
+                query = search
+            }
             .refreshable { await sources.refreshAll(force: true) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -127,6 +151,7 @@ struct SourcesView: View {
                 switch route {
                 case .source(let url): SourceDetailView(url: url)
                 case .app(let id): SourceAppDetailView(appID: id)
+                case .allApps: SourceAppsView()
                 }
             }
             .task { await sources.refreshAll(force: false) }
@@ -188,14 +213,15 @@ private struct SourceRow: View {
 struct SourceAppRow: View {
     @Environment(SourcesModel.self) private var sources
     let app: SourceApp
+    var showsSource = false
+    var showsDate = false
 
     var body: some View {
         HStack(spacing: 12) {
             RemoteIcon(url: app.iconURL, size: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.headline).lineLimit(1)
-                Text([app.developerName, app.latest?.version].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let subtitle = app.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -206,9 +232,19 @@ struct SourceAppRow: View {
         .padding(.vertical, 2)
     }
 
+    private var detail: String {
+        var parts = [app.developerName, app.latest?.version].compactMap { $0 }
+        if showsDate, let date = app.addedDate {
+            parts.append(date.formatted(.relative(presentation: .named)))
+        }
+        if showsSource { parts.append(app.sourceName) }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder private var status: some View {
-        if let fraction = sources.downloads[app.id] {
-            ProgressView(value: fraction).frame(width: 44)
+        // Only the downloading row reads progress, so ticks don't redraw the list.
+        if sources.isDownloading(app.id) {
+            DownloadProgress(key: app.id).frame(width: 44)
         } else if let installed = sources.libraryApp(for: app) {
             if let latest = app.latest, latest.isNewer(than: installed) {
                 Badge(text: "Update", color: .accentColor)
@@ -216,6 +252,16 @@ struct SourceAppRow: View {
                 Badge(text: "In Library", color: .secondary)
             }
         }
+    }
+}
+
+/// A progress bar that's the only view watching one download's progress.
+struct DownloadProgress: View {
+    @Environment(SourcesModel.self) private var sources
+    let key: String
+
+    var body: some View {
+        ProgressView(value: sources.downloadFraction(key) ?? 0)
     }
 }
 
@@ -293,10 +339,20 @@ struct RemoteIcon: View {
     var size: CGFloat = 48
     var placeholder = "app.dashed"
 
+    @State private var image: UIImage?
+
+    init(url: URL?, size: CGFloat = 48, placeholder: String = "app.dashed") {
+        self.url = url
+        self.size = size
+        self.placeholder = placeholder
+        // Already-loaded icons show on the first frame, so scrolling back doesn't flash.
+        _image = State(initialValue: IconCache.shared.cached(url, points: size))
+    }
+
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: placeholder)
                     .resizable()
@@ -309,6 +365,12 @@ struct RemoteIcon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if let cached = IconCache.shared.cached(url, points: size) { image = cached; return }
+            image = nil
+            image = await IconCache.shared.load(url, points: size)
+        }
     }
 }
 
@@ -318,6 +380,13 @@ private struct SourceDetailView: View {
     @Environment(SourcesModel.self) private var sources
     @Environment(\.dismiss) private var dismiss
     let url: URL
+    @AppStorage("sourceAppsSort") private var sort: SourceAppSort = .recentlyAdded
+    @State private var filter = SourceAppFilter()
+    @State private var search = ""
+    @State private var query = ""
+
+    /// This source's apps in the same name order as `allApps`.
+    private var apps: [SourceApp] { sources.allApps.filter { $0.sourceURL == url } }
 
     var body: some View {
         let source = sources.sources[url]
@@ -338,11 +407,19 @@ private struct SourceDetailView: View {
                 }
             }
 
-            Section("Apps") {
-                ForEach(source?.apps ?? []) { app in
-                    NavigationLink(value: SourceRoute.app(app.id)) {
-                        SourceAppRow(app: app)
+            FilteredSourceApps(apps: apps, query: query, sort: sort, filter: filter) { shown in
+                Section {
+                    ForEach(shown) { app in
+                        NavigationLink(value: SourceRoute.app(app.id)) {
+                            SourceAppRow(app: app)
+                        }
                     }
+                } header: {
+                    SourceAppFilterChips(sort: $sort, filter: $filter, count: shown.count)
+                        .textCase(nil)
+                        .padding(.horizontal, -16)
+                } footer: {
+                    if shown.isEmpty, !apps.isEmpty { Text("No apps match.") }
                 }
             }
 
@@ -363,6 +440,17 @@ private struct SourceDetailView: View {
         }
         .navigationTitle(source?.name ?? "Source")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "Search this source")
+        .task(id: search) {
+            if !search.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
+            guard !Task.isCancelled else { return }
+            query = search
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                SourceAppFilterMenu(sort: $sort, filter: $filter, showsSourcePicker: false)
+            }
+        }
         .refreshable { await sources.refresh(url) }
     }
 }

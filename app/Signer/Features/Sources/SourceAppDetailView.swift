@@ -234,7 +234,7 @@ private struct VersionRow: View {
                 Button("Get") { Task { await sources.get(app, version: version) } }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(sources.downloads[app.id] != nil)
+                    .disabled(sources.isDownloading(app.id))
             }
             if let notes = version.notes {
                 Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(4)

@@ -14,8 +14,18 @@ final class SourcesModel {
         "https://github.com/minh-ton/reynard-browser/releases/download/0.0.1-a1/source.json",
     ]
 
-    private(set) var urls: [URL] = []
-    private(set) var sources: [URL: AltSource] = [:]
+    private(set) var urls: [URL] = [] { didSet { rebuildIndex() } }
+    private(set) var sources: [URL: AltSource] = [:] { didSet { rebuildIndex() } }
+
+    // Built once per change to `sources`, so views never sort or scan on redraw.
+    /// Every app from every source, sorted by name.
+    private(set) var allApps: [SourceApp] = []
+    /// Newest first, apps with a date only.
+    private(set) var recentlyAdded: [SourceApp] = []
+    /// Categories used by at least one app, sorted.
+    private(set) var categories: [String] = []
+    private var appsByID: [String: SourceApp] = [:]
+    private var appsByBundle: [String: [SourceApp]] = [:]
     private(set) var errors: [URL: String] = [:]
     private(set) var loading: Set<URL> = []
     private(set) var downloadErrors: [String: String] = [:]
@@ -30,6 +40,23 @@ final class SourcesModel {
             result[job.key] = queue.fraction(job)
         }
         return result
+    }
+
+    /// Keys with a running download. Only reads the job list, so a view that
+    /// checks this doesn't redraw on every progress tick.
+    var activeDownloadKeys: Set<String> {
+        Set(queue.jobs.lazy.filter { $0.state == .downloading }.map(\.key))
+    }
+
+    func isDownloading(_ key: String) -> Bool {
+        queue.jobs.contains { $0.key == key && $0.state == .downloading }
+    }
+
+    /// Progress for one key. Reading it redraws on progress ticks, so check
+    /// `isDownloading` first.
+    func downloadFraction(_ key: String) -> Double? {
+        guard let job = queue.jobs.first(where: { $0.key == key && $0.state == .downloading }) else { return nil }
+        return queue.fraction(job)
     }
 
     /// A finished download waiting to be signed, for an app or library app.
@@ -66,21 +93,30 @@ final class SourcesModel {
 
     // MARK: Queries
 
-    var allApps: [SourceApp] {
-        urls.compactMap { sources[$0] }.flatMap(\.apps)
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    private func rebuildIndex() {
+        let apps = urls.compactMap { sources[$0] }.flatMap(\.apps)
+        allApps = apps.sorted { $0.sortName < $1.sortName }
+        recentlyAdded = apps.filter { $0.addedDate != nil }
+            .sorted { ($0.addedDate ?? .distantPast) > ($1.addedDate ?? .distantPast) }
+        categories = Array(Set(apps.compactMap(\.category))).sorted()
+        var byID: [String: SourceApp] = [:]
+        var byBundle: [String: [SourceApp]] = [:]
+        for app in apps {
+            byID[app.id] = app
+            byBundle[app.bundleIdentifier.lowercased(), default: []].append(app)
+        }
+        appsByID = byID
+        appsByBundle = byBundle
     }
 
     /// Opens StikDebug's page if a source has it; otherwise the Sources tab.
     func showStikDebug() {
         model.selectedTab = .sources
-        openAppRequest = allApps.first {
-            $0.bundleIdentifier.caseInsensitiveCompare(JITLauncher.stikDebugBundleId) == .orderedSame
-        }?.id
+        openAppRequest = appsByBundle[JITLauncher.stikDebugBundleId.lowercased()]?.first?.id
     }
 
     func app(withID id: String) -> SourceApp? {
-        allApps.first { $0.id == id }
+        appsByID[id]
     }
 
     /// The library copy of a source app, matched on the original bundle ID.
@@ -90,9 +126,7 @@ final class SourcesModel {
 
     /// The source entry for a library app: the source it came from first, then any source.
     func sourceApp(for app: LibraryApp) -> SourceApp? {
-        let matches = allApps.filter {
-            $0.bundleIdentifier.caseInsensitiveCompare(app.originalBundleId) == .orderedSame
-        }
+        let matches = appsByBundle[app.originalBundleId.lowercased()] ?? []
         return matches.first { $0.sourceURL == app.source?.sourceURL } ?? matches.first
     }
 
@@ -171,7 +205,7 @@ final class SourcesModel {
             downloadURL: version.downloadURL, iconURL: app.iconURL, expectedBytes: version.size))
     }
 
-    func isUpdating(_ app: LibraryApp) -> Bool { downloads[app.id] != nil }
+    func isUpdating(_ app: LibraryApp) -> Bool { isDownloading(app.id) }
 
     /// Downloads an IPA from any direct link in the background; when it's done
     /// it opens on the Import tab like a picked file.
@@ -502,7 +536,10 @@ final class SourcesModel {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SourceError.http(http.statusCode)
         }
-        let source = try AltSourceParser.parse(data, url: url)
+        // Big sources take a while to parse; keep it off the main thread.
+        let source = try await Task.detached(priority: .userInitiated) {
+            try AltSourceParser.parse(data, url: url)
+        }.value
         try? data.write(to: Self.cacheURL(for: url), options: .atomic)
         return source
     }
@@ -523,7 +560,7 @@ final class SourcesModel {
 
     // MARK: Persistence
 
-    private static var directory: URL {
+    nonisolated private static var directory: URL {
         let base = (try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -534,7 +571,7 @@ final class SourcesModel {
 
     private static var listURL: URL { directory.appendingPathComponent("sources.json") }
 
-    private static func cacheURL(for url: URL) -> URL {
+    nonisolated private static func cacheURL(for url: URL) -> URL {
         let hash = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent("cache-\(hash.prefix(16)).json")
     }
@@ -548,12 +585,20 @@ final class SourcesModel {
             UserDefaults.standard.set(true, forKey: "sourcesSeeded")
             save()
         }
-        // Show the last copy right away; refreshAll replaces it.
-        for url in urls {
-            if let data = try? Data(contentsOf: Self.cacheURL(for: url)),
-               let source = try? AltSourceParser.parse(data, url: url) {
-                sources[url] = source
-            }
+        // Show the last copy as soon as it's parsed (off the main thread);
+        // refreshAll replaces it.
+        let saved = urls
+        Task {
+            let cached = await Task.detached(priority: .userInitiated) {
+                saved.compactMap { url -> (URL, AltSource)? in
+                    guard let data = try? Data(contentsOf: Self.cacheURL(for: url)),
+                          let source = try? AltSourceParser.parse(data, url: url) else { return nil }
+                    return (url, source)
+                }
+            }.value
+            var merged = sources
+            for (url, source) in cached where merged[url] == nil && urls.contains(url) { merged[url] = source }
+            sources = merged
         }
     }
 

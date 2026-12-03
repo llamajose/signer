@@ -316,7 +316,9 @@ private struct AppRow: View {
     let app: LibraryApp
 
     private var activity: (Float, String)? {
-        if let fraction = sources.downloads[app.id] { return (Float(fraction), "Downloading update") }
+        if sources.isDownloading(app.id), let fraction = sources.downloadFraction(app.id) {
+            return (Float(fraction), "Downloading update")
+        }
         if let p = refresher.progress[app.id] { return (p.fraction, "Refreshing: " + p.stage) }
         if let p = installer.progress[app.id] { return (p.fraction, p.stage) }
         return nil
