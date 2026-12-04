@@ -25,6 +25,8 @@ targets:
     info:
       path: Signer/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Signer
         NSSupportsLiveActivities: true
         LSApplicationQueriesSchemes:
@@ -74,6 +76,8 @@ targets:
     info:
       path: SignerWidgets/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Signer
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
