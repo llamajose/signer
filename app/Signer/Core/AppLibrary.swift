@@ -29,6 +29,17 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     var source: SourceLink?
     /// Download, re-sign and install new versions from its source by itself.
     var autoUpdate: Bool?
+    /// Which source updates come from; nil means automatic.
+    var updateChoice: UpdateChoice?
+
+    enum UpdateChoice: Codable, Hashable {
+        /// The source it was downloaded from, or the only source offering it.
+        case automatic
+        /// Always this source.
+        case source(URL)
+        /// Never offer updates.
+        case never
+    }
 
     struct SourceLink: Codable, Hashable {
         var sourceURL: URL

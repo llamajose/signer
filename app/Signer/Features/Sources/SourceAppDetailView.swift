@@ -192,13 +192,28 @@ struct SourceAppDetailView: View {
                 Text(progress.stage + "…").font(.caption).foregroundStyle(.secondary)
             }
         } else if let installed, let latest = app.latest, latest.isNewer(than: installed) {
-            Button {
-                Task { await sources.update(installed) }
-            } label: {
-                Text("Update to \(latest.version)").foregroundStyle(.white)
+            // Updates only come from one source; updating from another one switches to it.
+            let fromHere = sources.sourceApp(for: installed)?.id == app.id
+            VStack(spacing: 6) {
+                Button {
+                    if !fromHere {
+                        sources.setUpdateSource(installed, to: .source(app.sourceURL))
+                    }
+                    Task {
+                        if let current = sources.libraryApp(for: app) { await sources.update(current) }
+                    }
+                } label: {
+                    Text(fromHere ? "Update to \(latest.version)" : "Update from This Source (\(latest.version))")
+                        .foregroundStyle(.white)
+                }
+                .prominentGlassButton()
+                .disabled(installer.isInstalling(installed))
+                if !fromHere {
+                    Text(sources.sourceApp(for: installed).map { "Updates now come from \($0.sourceName)." }
+                         ?? "Several sources have this app. Updating here makes this its update source.")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             }
-            .prominentGlassButton()
-            .disabled(installer.isInstalling(installed))
         } else if installed != nil {
             Label("In your library", systemImage: "checkmark.circle.fill")
                 .font(.subheadline)

@@ -48,7 +48,8 @@ struct SourceAppFilter: Hashable {
                 let installed = sources.libraryApp(for: app)
                 if notInLibrary, installed != nil { return false }
                 if updatesOnly {
-                    guard let installed, let latest = app.latest, latest.isNewer(than: installed) else { return false }
+                    guard let installed, let latest = app.latest, latest.isNewer(than: installed),
+                          sources.isUpdateSource(app, for: installed) else { return false }
                 }
             }
             return true

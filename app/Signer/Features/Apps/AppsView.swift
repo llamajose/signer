@@ -75,6 +75,9 @@ struct AppsView: View {
                                 }
                                 .contextMenu {
                                     Button("Launch with JIT", systemImage: "bolt.fill") { launchWithJIT(app) }
+                                    if !sources.offers(for: app).isEmpty {
+                                        UpdateSourceMenu(app: app)
+                                    }
                                     if sources.sourceApp(for: app) != nil {
                                         Toggle(isOn: Binding(
                                             get: { app.autoUpdate == true },
@@ -335,6 +338,8 @@ private struct AppRow: View {
                     }
                     if let update = sources.availableUpdate(for: app) {
                         Badge(text: "Update \(update.version.version)", color: .accentColor)
+                    } else if sources.needsUpdateSourceChoice(app) {
+                        Badge(text: "Pick Update Source", color: .orange)
                     }
                 }
                 Text(app.bundleId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -405,5 +410,52 @@ struct DaysLeftPill: View {
             .padding(.vertical, 3)
             .foregroundStyle(color)
             .background(color.opacity(0.15), in: Capsule())
+    }
+}
+
+/// Picks the one source an app gets updates from.
+private struct UpdateSourceMenu: View {
+    @Environment(SourcesModel.self) private var sources
+    let app: LibraryApp
+
+    var body: some View {
+        let offers = sources.offers(for: app)
+        let choice = app.updateChoice ?? .automatic
+        Menu {
+            Picker("Update From", selection: Binding(
+                get: { choice },
+                set: { sources.setUpdateSource(app, to: $0) }
+            )) {
+                Text(automaticTitle).tag(LibraryApp.UpdateChoice.automatic)
+                ForEach(offers, id: \.sourceURL) { offer in
+                    Text("\(offer.sourceName) · \(offer.latest?.version ?? "?")")
+                        .tag(LibraryApp.UpdateChoice.source(offer.sourceURL))
+                }
+                Text("Don't Update").tag(LibraryApp.UpdateChoice.never)
+            }
+        } label: {
+            Label("Update From: " + currentTitle, systemImage: "tray.full")
+        }
+    }
+
+    private var automaticTitle: String {
+        if case .automatic = app.updateChoice ?? .automatic, let resolved = sources.sourceApp(for: app) {
+            return "Automatic (\(resolved.sourceName))"
+        }
+        let offers = sources.offers(for: app)
+        if let origin = app.source?.sourceURL, let match = offers.first(where: { $0.sourceURL == origin }) {
+            return "Automatic (\(match.sourceName))"
+        }
+        return offers.count == 1 ? "Automatic (\(offers[0].sourceName))" : "Automatic (pick a source)"
+    }
+
+    private var currentTitle: String {
+        switch app.updateChoice ?? .automatic {
+        case .never: return "None"
+        case .source(let url):
+            return sources.offers(for: app).first { $0.sourceURL == url }?.sourceName ?? "Removed Source"
+        case .automatic:
+            return sources.sourceApp(for: app)?.sourceName ?? "Pick a Source"
+        }
     }
 }

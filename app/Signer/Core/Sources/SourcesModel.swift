@@ -124,10 +124,42 @@ final class SourcesModel {
         library.apps.first { $0.originalBundleId.caseInsensitiveCompare(app.bundleIdentifier) == .orderedSame }
     }
 
-    /// The source entry for a library app: the source it came from first, then any source.
+    /// Every source entry for a library app's bundle ID, in source order.
+    func offers(for app: LibraryApp) -> [SourceApp] {
+        appsByBundle[app.originalBundleId.lowercased()] ?? []
+    }
+
+    /// The one source a library app updates from. Never mixes sources: with
+    /// `.automatic` it's the source the app came from, or the only source
+    /// offering it; if several offer it and none is its origin, nothing until
+    /// the user picks one.
     func sourceApp(for app: LibraryApp) -> SourceApp? {
-        let matches = appsByBundle[app.originalBundleId.lowercased()] ?? []
-        return matches.first { $0.sourceURL == app.source?.sourceURL } ?? matches.first
+        let matches = offers(for: app)
+        switch app.updateChoice ?? .automatic {
+        case .never:
+            return nil
+        case .source(let url):
+            return matches.first { $0.sourceURL == url }
+        case .automatic:
+            if let origin = app.source?.sourceURL, let match = matches.first(where: { $0.sourceURL == origin }) {
+                return match
+            }
+            return matches.count == 1 ? matches.first : nil
+        }
+    }
+
+    func setUpdateSource(_ app: LibraryApp, to choice: LibraryApp.UpdateChoice) {
+        library.update(app.id) { $0.updateChoice = choice == .automatic ? nil : choice }
+    }
+
+    /// True when this source entry is the one the library app updates from.
+    func isUpdateSource(_ entry: SourceApp, for app: LibraryApp) -> Bool {
+        sourceApp(for: app)?.id == entry.id
+    }
+
+    /// True when several sources offer the app and Signer won't guess which to use.
+    func needsUpdateSourceChoice(_ app: LibraryApp) -> Bool {
+        (app.updateChoice ?? .automatic) == .automatic && sourceApp(for: app) == nil && offers(for: app).count > 1
     }
 
     func availableUpdate(for app: LibraryApp) -> (app: SourceApp, version: SourceVersion)? {

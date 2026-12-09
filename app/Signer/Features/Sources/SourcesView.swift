@@ -246,7 +246,7 @@ struct SourceAppRow: View {
         if sources.isDownloading(app.id) {
             DownloadProgress(key: app.id).frame(width: 44)
         } else if let installed = sources.libraryApp(for: app) {
-            if let latest = app.latest, latest.isNewer(than: installed) {
+            if let latest = app.latest, latest.isNewer(than: installed), sources.isUpdateSource(app, for: installed) {
                 Badge(text: "Update", color: .accentColor)
             } else {
                 Badge(text: "In Library", color: .secondary)
