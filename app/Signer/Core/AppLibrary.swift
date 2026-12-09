@@ -31,12 +31,25 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     var autoUpdate: Bool?
     /// Which source updates come from; nil means automatic.
     var updateChoice: UpdateChoice?
+    /// The direct link this app was downloaded from, if any.
+    var link: LinkOrigin?
+
+    struct LinkOrigin: Codable, Hashable {
+        var url: URL
+        /// What the server reported for the file last time (final URL, ETag,
+        /// Last-Modified, size). A different answer means the link changed.
+        var fingerprint: String?
+    }
 
     enum UpdateChoice: Codable, Hashable {
         /// The source it was downloaded from, or the only source offering it.
         case automatic
         /// Always this source.
         case source(URL)
+        /// One app in a source that lists several with the same bundle ID.
+        case variant(URL, String)
+        /// Re-check the link it was downloaded from.
+        case link
         /// Never offer updates.
         case never
     }
@@ -45,6 +58,8 @@ struct LibraryApp: Codable, Identifiable, Hashable {
         var sourceURL: URL
         var sourceName: String
         var bundleIdentifier: String
+        /// The app's name in that source, for sources with several apps sharing a bundle ID.
+        var appName: String? = nil
     }
 
     var daysLeft: Int {
@@ -88,9 +103,16 @@ final class AppLibrary {
             try? FileManager.default.removeItem(at: folder(for: old))
         }
         let wasInstalled = replaced.contains { $0.installed }
+        let previous = apps.first { $0.id == app.id || $0.bundleId == app.bundleId }
         apps.removeAll { $0.id == app.id || $0.bundleId == app.bundleId }
         var app = app
         app.installed = app.installed || wasInstalled
+        // Re-signing keeps the app's update settings.
+        if let previous {
+            if app.autoUpdate == nil { app.autoUpdate = previous.autoUpdate }
+            if app.updateChoice == nil { app.updateChoice = previous.updateChoice }
+            if app.link == nil { app.link = previous.link }
+        }
         apps.insert(app, at: 0)
         save()
     }

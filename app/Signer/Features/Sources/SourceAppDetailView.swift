@@ -197,7 +197,7 @@ struct SourceAppDetailView: View {
             VStack(spacing: 6) {
                 Button {
                     if !fromHere {
-                        sources.setUpdateSource(installed, to: .source(app.sourceURL))
+                        sources.setUpdateSource(installed, to: .variant(app.sourceURL, app.name))
                     }
                     Task {
                         if let current = sources.libraryApp(for: app) { await sources.update(current) }

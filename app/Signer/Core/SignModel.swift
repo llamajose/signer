@@ -22,6 +22,8 @@ final class SignModel {
     private(set) var presetTurnedOn: [String] = []
     /// Where the IPA being signed came from.
     private(set) var pendingSource: LibraryApp.SourceLink?
+    /// The direct link the IPA being signed was downloaded from.
+    private(set) var pendingLink: URL?
     /// Warnings from the last signing (e.g. a capability the profile lacks).
     private(set) var lastWarnings: [String] = []
     /// The library app being edited; signing replaces it.
@@ -76,10 +78,11 @@ final class SignModel {
     }
 
     /// Opens an IPA downloaded from a link (already in Signer's storage).
-    func loadDownloaded(_ file: URL) async {
+    func loadDownloaded(_ file: URL, link: URL? = nil) async {
         guard !isBusy else { return }
         if case .ready(_, let old) = state { try? FileManager.default.removeItem(at: old) }
         clearPreset()
+        pendingLink = link
         state = .inspecting
         do {
             let info = try await Task.detached(priority: .userInitiated) {
@@ -97,6 +100,7 @@ final class SignModel {
         preset = nil
         presetTurnedOn = []
         pendingSource = nil
+        pendingLink = nil
         editing = nil
         presetIcon = nil
     }
@@ -170,7 +174,10 @@ final class SignModel {
                     removeExtensions: options.removeExtensions,
                     increasedMemoryLimit: options.increasedMemoryLimit),
                 customization: customization,
-                source: pendingSource)
+                source: pendingSource,
+                autoUpdate: editing?.autoUpdate,
+                updateChoice: editing?.updateChoice,
+                link: pendingLink.map { LibraryApp.LinkOrigin(url: $0) } ?? editing?.link)
             let replaced = editing
             library.add(app)
             // Editing with a new bundle ID: drop the old entry too.

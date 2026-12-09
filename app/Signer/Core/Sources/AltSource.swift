@@ -13,7 +13,7 @@ struct AltSource: Hashable {
 }
 
 struct SourceApp: Identifiable, Hashable {
-    var id: String { sourceURL.absoluteString + "|" + bundleIdentifier }
+    var id: String { sourceURL.absoluteString + "|" + bundleIdentifier + "|" + name }
     let sourceURL: URL
     var sourceName: String
     var name: String
@@ -77,7 +77,7 @@ enum AltSourceParser {
             throw SourceError.notASource
         }
         let name = string(root["name"]) ?? url.host() ?? "Source"
-        let apps = rawApps.compactMap { app(from: $0, sourceURL: url, sourceName: name) }
+        let apps = merged(rawApps.compactMap { app(from: $0, sourceURL: url, sourceName: name) })
         return AltSource(
             url: url,
             name: name,
@@ -85,6 +85,40 @@ enum AltSourceParser {
             iconURL: link(root["iconURL"]),
             website: link(root["website"]),
             apps: apps)
+    }
+
+    /// Some sources list every old version as its own app entry. Entries with
+    /// the same bundle ID and name become one app with all their versions,
+    /// newest first; details come from the entry with the newest version.
+    private static func merged(_ apps: [SourceApp]) -> [SourceApp] {
+        var order: [String] = []
+        var groups: [String: [SourceApp]] = [:]
+        for app in apps {
+            let key = app.bundleIdentifier.lowercased() + "\n" + app.name
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(app)
+        }
+        return order.compactMap { key -> SourceApp? in
+            guard let group = groups[key] else { return nil }
+            if group.count == 1 { return group[0] }
+            var seen = Set<String>()
+            let versions = group.flatMap(\.versions)
+                .sorted { a, b in
+                    let order = a.version.compare(b.version, options: .numeric)
+                    if order != .orderedSame { return order == .orderedDescending }
+                    return (a.date ?? .distantPast) > (b.date ?? .distantPast)
+                }
+                .filter { seen.insert($0.id).inserted }
+            let newest = group.first { $0.versions.contains { $0.id == versions.first?.id } } ?? group[0]
+            var app = newest
+            app.versions = versions
+            let dates = versions.compactMap(\.date)
+            app.addedDate = dates.min()
+            app.updatedDate = dates.max()
+            if app.iconURL == nil { app.iconURL = group.lazy.compactMap(\.iconURL).first }
+            if app.category == nil { app.category = group.lazy.compactMap(\.category).first }
+            return app
+        }
     }
 
     private static func app(from raw: [String: Any], sourceURL: URL, sourceName: String) -> SourceApp? {

@@ -67,7 +67,7 @@ struct AppsView: View {
                                     Button("Edit", systemImage: "slider.horizontal.3") { edit(app) }
                                         .tint(.orange)
                                         .disabled(busy(app) || signer.isBusy)
-                                    if sources.availableUpdate(for: app) != nil {
+                                    if sources.pendingUpdate(for: app) != nil {
                                         Button("Update", systemImage: "arrow.down.circle") { update(app) }
                                             .tint(.indigo)
                                             .disabled(busy(app))
@@ -75,10 +75,10 @@ struct AppsView: View {
                                 }
                                 .contextMenu {
                                     Button("Launch with JIT", systemImage: "bolt.fill") { launchWithJIT(app) }
-                                    if !sources.offers(for: app).isEmpty {
+                                    if !sources.offers(for: app).isEmpty || app.link != nil {
                                         UpdateSourceMenu(app: app)
                                     }
-                                    if sources.sourceApp(for: app) != nil {
+                                    if sources.sourceApp(for: app) != nil || sources.updatesFromLink(app) {
                                         Toggle(isOn: Binding(
                                             get: { app.autoUpdate == true },
                                             set: { on in library.update(app.id) { $0.autoUpdate = on } }
@@ -88,8 +88,9 @@ struct AppsView: View {
                                     }
                                     Button("Edit & Re-sign", systemImage: "slider.horizontal.3") { edit(app) }
                                         .disabled(busy(app) || signer.isBusy)
-                                    if let update = sources.availableUpdate(for: app) {
-                                        Button("Update to \(update.version.version)", systemImage: "arrow.down.circle") {
+                                    if let update = sources.pendingUpdate(for: app) {
+                                        Button(update.label == "New Build" ? "Update to New Build" : "Update to \(update.label)",
+                                               systemImage: "arrow.down.circle") {
                                             self.update(app)
                                         }
                                         .disabled(busy(app))
@@ -336,8 +337,9 @@ private struct AppRow: View {
                     if let version = app.version {
                         Text(version).font(.caption).foregroundStyle(.secondary)
                     }
-                    if let update = sources.availableUpdate(for: app) {
-                        Badge(text: "Update \(update.version.version)", color: .accentColor)
+                    if let update = sources.pendingUpdate(for: app) {
+                        Badge(text: update.label == "New Build" ? "New Build" : "Update \(update.label)",
+                              color: .accentColor)
                     } else if sources.needsUpdateSourceChoice(app) {
                         Badge(text: "Pick Update Source", color: .orange)
                     }
@@ -419,7 +421,6 @@ private struct UpdateSourceMenu: View {
     let app: LibraryApp
 
     var body: some View {
-        let offers = sources.offers(for: app)
         let choice = app.updateChoice ?? .automatic
         Menu {
             Picker("Update From", selection: Binding(
@@ -427,9 +428,22 @@ private struct UpdateSourceMenu: View {
                 set: { sources.setUpdateSource(app, to: $0) }
             )) {
                 Text(automaticTitle).tag(LibraryApp.UpdateChoice.automatic)
-                ForEach(offers, id: \.sourceURL) { offer in
-                    Text("\(offer.sourceName) · \(offer.latest?.version ?? "?")")
-                        .tag(LibraryApp.UpdateChoice.source(offer.sourceURL))
+                ForEach(groups, id: \.url) { group in
+                    if group.apps.count == 1, let offer = group.apps.first {
+                        Text("\(offer.sourceName) · \(offer.latest?.version ?? "?")")
+                            .tag(LibraryApp.UpdateChoice.source(group.url))
+                    } else {
+                        // One source with several apps under this bundle ID: list them by name.
+                        Section(group.apps.first?.sourceName ?? "Source") {
+                            ForEach(group.apps) { offer in
+                                Text("\(offer.name) · \(offer.latest?.version ?? "?")")
+                                    .tag(LibraryApp.UpdateChoice.variant(group.url, offer.name))
+                            }
+                        }
+                    }
+                }
+                if let link = app.link {
+                    Text("This Link · \(link.url.host() ?? "link")").tag(LibraryApp.UpdateChoice.link)
                 }
                 Text("Don't Update").tag(LibraryApp.UpdateChoice.never)
             }
@@ -438,24 +452,37 @@ private struct UpdateSourceMenu: View {
         }
     }
 
+    /// Offers grouped by source, in source order.
+    private var groups: [(url: URL, apps: [SourceApp])] {
+        var order: [URL] = []
+        var byURL: [URL: [SourceApp]] = [:]
+        for offer in sources.offers(for: app) {
+            if byURL[offer.sourceURL] == nil { order.append(offer.sourceURL) }
+            byURL[offer.sourceURL, default: []].append(offer)
+        }
+        return order.map { ($0, byURL[$0] ?? []) }
+    }
+
     private var automaticTitle: String {
-        if case .automatic = app.updateChoice ?? .automatic, let resolved = sources.sourceApp(for: app) {
-            return "Automatic (\(resolved.sourceName))"
-        }
-        let offers = sources.offers(for: app)
-        if let origin = app.source?.sourceURL, let match = offers.first(where: { $0.sourceURL == origin }) {
-            return "Automatic (\(match.sourceName))"
-        }
-        return offers.count == 1 ? "Automatic (\(offers[0].sourceName))" : "Automatic (pick a source)"
+        var auto = app
+        auto.updateChoice = nil
+        if let resolved = sources.sourceApp(for: auto) { return "Automatic (\(resolved.sourceName))" }
+        if sources.updatesFromLink(auto) { return "Automatic (Link)" }
+        return sources.offers(for: auto).isEmpty ? "Automatic (none)" : "Automatic (pick a source)"
     }
 
     private var currentTitle: String {
         switch app.updateChoice ?? .automatic {
         case .never: return "None"
+        case .link: return "Link"
+        case .variant(let url, let name):
+            let sourceName = sources.offers(for: app).first { $0.sourceURL == url }?.sourceName
+            return sourceName.map { "\(name) (\($0))" } ?? "Removed Source"
         case .source(let url):
             return sources.offers(for: app).first { $0.sourceURL == url }?.sourceName ?? "Removed Source"
         case .automatic:
-            return sources.sourceApp(for: app)?.sourceName ?? "Pick a Source"
+            if let source = sources.sourceApp(for: app) { return source.sourceName }
+            return sources.updatesFromLink(app) ? "Link" : "Pick a Source"
         }
     }
 }

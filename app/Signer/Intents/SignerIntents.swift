@@ -143,8 +143,8 @@ struct CheckForUpdatesIntent: AppIntent {
         let services = AppServices.shared
         await services.sources.refreshAll(force: true)
         let updates = services.library.apps.compactMap { app -> String? in
-            guard let update = services.sources.availableUpdate(for: app) else { return nil }
-            return "\(app.name) \(update.version.version)"
+            guard let update = services.sources.pendingUpdate(for: app) else { return nil }
+            return "\(app.name) \(update.label)"
         }
         let message = updates.isEmpty ? "Everything is up to date." : "Updates: " + updates.joined(separator: ", ")
         return .result(value: updates, dialog: IntentDialog(stringLiteral: message))
@@ -162,7 +162,7 @@ struct UpdateAllAppsIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let services = AppServices.shared
         await services.sources.refreshAll(force: true)
-        let apps = services.library.apps.filter { services.sources.availableUpdate(for: $0) != nil }
+        let apps = services.library.apps.filter { services.sources.pendingUpdate(for: $0) != nil }
         guard !apps.isEmpty else { return .result(dialog: "Everything is up to date.") }
         _ = await services.ensureSignedIn(interactive: true)
         for app in apps { await services.sources.update(app) }

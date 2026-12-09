@@ -135,14 +135,26 @@ final class SourcesModel {
     /// the user picks one.
     func sourceApp(for app: LibraryApp) -> SourceApp? {
         let matches = offers(for: app)
+        // Within one source, prefer the app it came from, else the only one.
+        func pick(in url: URL) -> SourceApp? {
+            let inSource = matches.filter { $0.sourceURL == url }
+            if inSource.count <= 1 { return inSource.first }
+            if app.source?.sourceURL == url, let name = app.source?.appName,
+               let match = inSource.first(where: { $0.name == name }) {
+                return match
+            }
+            return inSource.first { $0.name == app.name }
+        }
         switch app.updateChoice ?? .automatic {
-        case .never:
+        case .never, .link:
             return nil
         case .source(let url):
-            return matches.first { $0.sourceURL == url }
+            return pick(in: url) ?? matches.first { $0.sourceURL == url }
+        case .variant(let url, let name):
+            return matches.first { $0.sourceURL == url && $0.name == name }
         case .automatic:
-            if let origin = app.source?.sourceURL, let match = matches.first(where: { $0.sourceURL == origin }) {
-                return match
+            if let origin = app.source?.sourceURL, matches.contains(where: { $0.sourceURL == origin }) {
+                return pick(in: origin)
             }
             return matches.count == 1 ? matches.first : nil
         }
@@ -159,12 +171,92 @@ final class SourcesModel {
 
     /// True when several sources offer the app and Signer won't guess which to use.
     func needsUpdateSourceChoice(_ app: LibraryApp) -> Bool {
-        (app.updateChoice ?? .automatic) == .automatic && sourceApp(for: app) == nil && offers(for: app).count > 1
+        (app.updateChoice ?? .automatic) == .automatic && app.link == nil
+            && sourceApp(for: app) == nil && offers(for: app).count > 1
+    }
+
+    /// True when the app's updates come from the link it was downloaded from:
+    /// picked explicitly, or automatic with no source to use instead.
+    func updatesFromLink(_ app: LibraryApp) -> Bool {
+        guard app.link != nil else { return false }
+        switch app.updateChoice ?? .automatic {
+        case .link: return true
+        case .automatic: return sourceApp(for: app) == nil
+        case .source, .variant, .never: return false
+        }
     }
 
     func availableUpdate(for app: LibraryApp) -> (app: SourceApp, version: SourceVersion)? {
         guard let source = sourceApp(for: app), let latest = source.latest, latest.isNewer(than: app) else { return nil }
         return (source, latest)
+    }
+
+    /// An update from either a source or the app's link.
+    struct PendingUpdate {
+        enum Kind { case source(SourceApp, SourceVersion), link(URL) }
+        var kind: Kind
+        /// Version for sources; links can't know theirs before downloading.
+        var label: String
+    }
+
+    func pendingUpdate(for app: LibraryApp) -> PendingUpdate? {
+        if let (source, version) = availableUpdate(for: app) {
+            return PendingUpdate(kind: .source(source, version), label: version.version)
+        }
+        if updatesFromLink(app), linkChanged.contains(app.id), let url = app.link?.url {
+            return PendingUpdate(kind: .link(url), label: "New Build")
+        }
+        return nil
+    }
+
+    // MARK: Link updates
+
+    /// Library apps whose link now serves a different file.
+    private(set) var linkChanged: Set<String> = []
+    /// Fingerprints taken right when a link download finished, keyed by link,
+    /// so the first check has something to compare against.
+    @ObservationIgnored private var linkBaselines: [String: String] = [:]
+
+    /// Asks each link-updated app's server what it serves now, without
+    /// downloading the file.
+    func checkLinks() async {
+        let apps = library.apps.filter { updatesFromLink($0) }
+        await withTaskGroup(of: (String, String?).self) { group in
+            for app in apps {
+                guard let url = app.link?.url else { continue }
+                group.addTask { (app.id, await Self.fingerprint(url)) }
+            }
+            for await (id, fingerprint) in group {
+                guard let fingerprint, let app = library.apps.first(where: { $0.id == id }),
+                      let link = app.link else { continue }
+                if let stored = link.fingerprint ?? linkBaselines[link.url.absoluteString] {
+                    if link.fingerprint == nil {
+                        library.update(id) { $0.link?.fingerprint = stored }
+                    }
+                    if stored != fingerprint { linkChanged.insert(id) } else { linkChanged.remove(id) }
+                } else {
+                    // First check: remember what it serves now.
+                    library.update(id) { $0.link?.fingerprint = fingerprint }
+                }
+            }
+        }
+    }
+
+    /// Final URL (without query, which is often a short-lived signature),
+    /// ETag, Last-Modified and size of what a link serves. Asks for one byte
+    /// and stops reading, so nothing big is downloaded.
+    nonisolated static func fingerprint(_ url: URL) async -> String? {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request) else { return nil }
+        bytes.task.cancel()
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        var final = http.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        final?.query = nil
+        let total = http.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last.map(String.init)
+            ?? (http.expectedContentLength > 0 ? String(http.expectedContentLength) : "")
+        return [final?.string ?? "", http.value(forHTTPHeaderField: "ETag") ?? "",
+                http.value(forHTTPHeaderField: "Last-Modified") ?? "", total].joined(separator: "|")
     }
 
     var updateCount: Int { library.apps.filter { availableUpdate(for: $0) != nil }.count }
@@ -206,6 +298,7 @@ final class SourcesModel {
             for url in urls {
                 group.addTask { await self.refresh(url) }
             }
+            group.addTask { await self.checkLinks() }
         }
     }
 
@@ -286,14 +379,26 @@ final class SourcesModel {
             await process(jobID: ready.id)
             return true
         }
-        guard let (sourceApp, version) = availableUpdate(for: app),
-              downloads[app.id] == nil, !refresher.isRefreshing(app) else { return false }
+        guard let job = updateJob(for: app), !isDownloading(app.id), !refresher.isRefreshing(app) else { return false }
         downloadErrors[app.id] = nil
-        queue.start(DownloadJob(
-            id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: version.version,
-            sourceURL: sourceApp.sourceURL, bundleIdentifier: sourceApp.bundleIdentifier,
-            downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size))
+        queue.start(job)
         return true
+    }
+
+    private func updateJob(for app: LibraryApp) -> DownloadJob? {
+        guard let update = pendingUpdate(for: app) else { return nil }
+        switch update.kind {
+        case .source(let sourceApp, let version):
+            return DownloadJob(
+                id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: version.version,
+                sourceURL: sourceApp.sourceURL, bundleIdentifier: sourceApp.bundleIdentifier,
+                downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size)
+        case .link(let url):
+            return DownloadJob(
+                id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: update.label,
+                sourceURL: url, bundleIdentifier: app.originalBundleId,
+                downloadURL: url, iconURL: nil, expectedBytes: nil)
+        }
     }
 
     // MARK: Auto-update
@@ -305,15 +410,11 @@ final class SourcesModel {
         if autoUpdateWiFiOnly && !NetworkStatus.shared.onWiFi { return [] }
         var started: [DownloadJob] = []
         for app in library.apps where app.autoUpdate == true {
-            guard readyJob(forKey: app.id) == nil, downloads[app.id] == nil, !refresher.isRefreshing(app),
-                  let (sourceApp, version) = availableUpdate(for: app) else { continue }
-            var job = DownloadJob(
-                id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: version.version,
-                sourceURL: sourceApp.sourceURL, bundleIdentifier: sourceApp.bundleIdentifier,
-                downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size)
+            guard readyJob(forKey: app.id) == nil, !isDownloading(app.id), !refresher.isRefreshing(app),
+                  var job = updateJob(for: app) else { continue }
             job.automatic = true
             started.append(queue.start(job))
-            LogStore.shared.append(level: .info, target: "sources", message: "Auto-update: downloading \(app.name) \(version.version)")
+            LogStore.shared.append(level: .info, target: "sources", message: "Auto-update: downloading \(app.name) \(job.version)")
         }
         return started
     }
@@ -344,10 +445,7 @@ final class SourcesModel {
                 continue
             }
             guard let (taken, file) = queue.take(job.id) else { continue }
-            let sourceApp = allApps.first {
-                $0.sourceURL == taken.sourceURL
-                    && $0.bundleIdentifier.caseInsensitiveCompare(taken.bundleIdentifier) == .orderedSame
-            }
+            let sourceApp = sourceApp(forJob: taken)
             if await finishUpdate(app, file: file, sourceApp: sourceApp, version: taken.version, interactive: false) {
                 updated.append("\(app.name) \(taken.version)")
             } else {
@@ -370,6 +468,21 @@ final class SourcesModel {
         let folder = library.folder(for: app)
         let original = folder.appendingPathComponent("original.ipa")
         let previous = folder.appendingPathComponent("original.ipa.previous")
+
+        // A link download: make sure it's really a different build of the same app.
+        let fromLink = sourceApp == nil && app.link != nil
+        if fromLink {
+            if let problem = await Self.linkProblem(file, original: original, app: app) {
+                try? fm.removeItem(at: file)
+                linkChanged.remove(app.id)
+                if let url = app.link?.url, let now = await Self.fingerprint(url) {
+                    library.update(app.id) { $0.link?.fingerprint = now }
+                }
+                downloadErrors[app.id] = problem
+                LogStore.shared.append(level: .info, target: "sources", message: "\(app.name): \(problem)")
+                return false
+            }
+        }
         do {
             try? fm.removeItem(at: previous)
             if fm.fileExists(atPath: original.path) { try fm.moveItem(at: original, to: previous) }
@@ -389,7 +502,8 @@ final class SourcesModel {
             $0.customization = custom
             if let sourceApp {
                 $0.source = LibraryApp.SourceLink(sourceURL: sourceApp.sourceURL, sourceName: sourceApp.sourceName,
-                                                  bundleIdentifier: sourceApp.bundleIdentifier)
+                                                  bundleIdentifier: sourceApp.bundleIdentifier,
+                                                  appName: sourceApp.name)
             }
         }
         if !turnedOn.isEmpty {
@@ -401,13 +515,63 @@ final class SourcesModel {
         let resigned = (library.apps.first { $0.id == app.id }?.signedAt ?? app.signedAt) != app.signedAt
         if resigned {
             try? fm.removeItem(at: previous)
-            LogStore.shared.append(level: .info, target: "sources", message: "Updated \(app.name) to \(version)")
+            if fromLink, let url = app.link?.url {
+                let now = await Self.fingerprint(url)
+                library.update(app.id) { $0.link?.fingerprint = now }
+                linkChanged.remove(app.id)
+            }
+            let newVersion = library.apps.first { $0.id == app.id }?.version ?? version
+            LogStore.shared.append(level: .info, target: "sources", message: "Updated \(app.name) to \(newVersion)")
         } else {
             // Signing failed: put the old IPA back so refresh keeps working.
             try? fm.removeItem(at: original)
             try? fm.moveItem(at: previous, to: original)
         }
         return resigned && installed
+    }
+
+    /// The source entry a download came from (nil for links).
+    private func sourceApp(forJob job: DownloadJob) -> SourceApp? {
+        let candidates = (appsByBundle[job.bundleIdentifier.lowercased()] ?? []).filter { $0.sourceURL == job.sourceURL }
+        if job.kind == .update, let app = library.apps.first(where: { $0.id == job.key }),
+           let chosen = sourceApp(for: app), chosen.sourceURL == job.sourceURL {
+            return chosen
+        }
+        return candidates.first { $0.name == job.appName } ?? candidates.first
+    }
+
+    /// Why a link download shouldn't replace the app, or nil if it should.
+    nonisolated private static func linkProblem(_ file: URL, original: URL, app: LibraryApp) async -> String? {
+        await Task.detached(priority: .userInitiated) { () -> String? in
+            guard let info = try? inspectIpa(path: file.path) else {
+                return "The link didn't download an IPA this time."
+            }
+            if info.bundleId.caseInsensitiveCompare(app.originalBundleId) != .orderedSame {
+                return "The link now has a different app (\(info.bundleId)), so it wasn't installed."
+            }
+            if let new = info.version, let current = app.version,
+               new.compare(current, options: .numeric) == .orderedAscending {
+                return "The link has an older version (\(new)), so it wasn't installed."
+            }
+            if Self.sameFile(file, original) { return "Already up to date." }
+            return nil
+        }.value
+    }
+
+    nonisolated private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        let fm = FileManager.default
+        guard let sizeA = (try? fm.attributesOfItem(atPath: a.path))?[.size] as? Int64,
+              let sizeB = (try? fm.attributesOfItem(atPath: b.path))?[.size] as? Int64, sizeA == sizeB,
+              let handleA = try? FileHandle(forReadingFrom: a), let handleB = try? FileHandle(forReadingFrom: b) else {
+            return false
+        }
+        defer { try? handleA.close(); try? handleB.close() }
+        while true {
+            let chunkA = (try? handleA.read(upToCount: 1 << 20)) ?? nil
+            let chunkB = (try? handleB.read(upToCount: 1 << 20)) ?? nil
+            if chunkA != chunkB { return false }
+            if chunkA == nil || chunkA?.isEmpty == true { return true }
+        }
     }
 
     // MARK: Finished downloads
@@ -444,10 +608,7 @@ final class SourcesModel {
         }
         guard UIApplication.shared.applicationState == .active,
               let job = queue.job(jobID), job.state == .ready else { return }
-        let sourceApp = allApps.first {
-            $0.sourceURL == job.sourceURL
-                && $0.bundleIdentifier.caseInsensitiveCompare(job.bundleIdentifier) == .orderedSame
-        }
+        let sourceApp = sourceApp(forJob: job)
 
         switch job.kind {
         case .get:
@@ -464,7 +625,8 @@ final class SourcesModel {
             let link = LibraryApp.SourceLink(
                 sourceURL: job.sourceURL,
                 sourceName: sourceApp?.sourceName ?? sources[job.sourceURL]?.name ?? "Source",
-                bundleIdentifier: job.bundleIdentifier)
+                bundleIdentifier: job.bundleIdentifier,
+                appName: sourceApp?.name ?? job.appName)
             model.selectedTab = .import
             await signer.loadFromSource(file, preset: preset, turnedOn: turnedOn, source: link)
         case .update:
@@ -480,9 +642,13 @@ final class SourcesModel {
                 model.selectedTab = .import // stays in the downloads list as ready
                 return
             }
-            guard let (_, file) = queue.take(jobID) else { return }
+            guard let (job, file) = queue.take(jobID) else { return }
+            let link = job.downloadURL
+            Task { [weak self] in
+                if let print = await Self.fingerprint(link) { self?.linkBaselines[link.absoluteString] = print }
+            }
             model.selectedTab = .import
-            await signer.loadDownloaded(file)
+            await signer.loadDownloaded(file, link: link)
         }
     }
 
@@ -505,9 +671,12 @@ final class SourcesModel {
         var notified = Set(defaults.stringArray(forKey: "notifiedUpdates") ?? [])
         var fresh: [String] = []
         for app in library.apps {
-            guard let (_, version) = availableUpdate(for: app) else { continue }
-            if notified.insert("\(app.originalBundleId)@\(version.version)").inserted {
-                fresh.append("\(app.name) \(version.version)")
+            guard let update = pendingUpdate(for: app) else { continue }
+            let marker: String
+            if case .link = update.kind { marker = "\(app.originalBundleId)@link:\(app.link?.fingerprint ?? "")" }
+            else { marker = "\(app.originalBundleId)@\(update.label)" }
+            if notified.insert(marker).inserted {
+                fresh.append(update.label == "New Build" ? "\(app.name) (new build)" : "\(app.name) \(update.label)")
             }
         }
         defaults.set(Array(notified), forKey: "notifiedUpdates")
