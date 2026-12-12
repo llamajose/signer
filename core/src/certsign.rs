@@ -387,7 +387,13 @@ pub(crate) async fn sign_with_certificate(
         entitlements_by_id.insert(id.clone(), entitlements_for(profile, &id));
     }
 
-    let main_entitlements = entitlements_for(main_profile, &final_main_id);
+    let mut main_entitlements = entitlements_for(main_profile, &final_main_id);
+    if options.strip_groups_icloud {
+        isideload::sideload::sign::strip_groups_and_icloud(&mut main_entitlements);
+        for ents in entitlements_by_id.values_mut() {
+            isideload::sideload::sign::strip_groups_and_icloud(ents);
+        }
+    }
     let has = |key: &str| main_entitlements.contains_key(key);
     if options.increased_memory_limit && !has("com.apple.developer.kernel.increased-memory-limit") {
         warnings.push("The profile doesn't include Increased Memory Limit, so the app won't get it.".into());

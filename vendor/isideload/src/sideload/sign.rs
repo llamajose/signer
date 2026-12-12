@@ -16,6 +16,25 @@ use crate::{
     },
 };
 
+/// Signer patch: removes App Group and iCloud entitlements, for apps that
+/// shouldn't get them (free accounts, wildcard profiles with placeholder
+/// iCloud containers that break the Files picker).
+pub fn strip_groups_and_icloud(entitlements: &mut Dictionary) {
+    let keys: Vec<String> = entitlements
+        .keys()
+        .filter(|k| {
+            k.as_str() == "com.apple.security.application-groups"
+                || k.starts_with("com.apple.developer.icloud")
+                || k.starts_with("com.apple.developer.ubiquity")
+        })
+        .cloned()
+        .collect();
+    for key in keys {
+        entitlements.remove(&key);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn sign<F, Fut>(
     app: &mut Application,
     cert_identity: &CertificateIdentity,
@@ -23,6 +42,7 @@ pub async fn sign<F, Fut>(
     all_profiles: &mut Vec<(String, Profile, Dictionary)>,
     special: &Option<SpecialApp>,
     team: &DeveloperTeam,
+    strip_groups_icloud: bool,
     progress_callback: Option<F>,
 ) -> Result<(), Report>
 where
@@ -73,6 +93,13 @@ where
             );
         } else {
             warn!("Could not find LiveProcess profile");
+        }
+    }
+
+    if strip_groups_icloud {
+        strip_groups_and_icloud(&mut entitlements);
+        for (_, _, ents) in all_profiles.iter_mut() {
+            strip_groups_and_icloud(ents);
         }
     }
 

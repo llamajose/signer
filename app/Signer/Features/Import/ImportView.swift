@@ -245,6 +245,7 @@ private struct SignOptionsForm: View {
             iconSection
             identitySection
             compatibilitySection
+            appearanceSection
             performanceSection
             tweaksSection
 
@@ -377,6 +378,8 @@ private struct SignOptionsForm: View {
     private var identitySection: some View {
         Section {
             LabeledField("Name", text: $custom.customName, placeholder: info.name)
+            LabeledField("Name prefix", text: $custom.prefix, placeholder: "e.g. ✦ ")
+            LabeledField("Name suffix", text: $custom.suffix, placeholder: "e.g. +")
             LabeledField("Bundle ID", text: $custom.customBundleId, placeholder: info.bundleId, monospaced: true)
             LabeledField("Version", text: $custom.customVersion, placeholder: info.version ?? "1.0", keyboard: .decimalPad)
             LabeledField("Build", text: $custom.customBuild, placeholder: "Original", keyboard: .numbersAndPunctuation)
@@ -418,6 +421,19 @@ private struct SignOptionsForm: View {
                 }
                 .pickerStyle(.menu)
             }
+            if !otherExtensions.isEmpty && custom.extensionMode != .remove {
+                NavigationLink {
+                    ExtensionPicker(extensions: otherExtensions, custom: $custom)
+                } label: {
+                    LabeledContent("Choose extensions") {
+                        Text("\(otherExtensions.filter(custom.keeps).count) of \(otherExtensions.count) kept")
+                    }
+                }
+            }
+            if hasWatchApp && custom.extensionMode != .remove {
+                Toggle("Remove Watch app", isOn: $custom.removeWatch)
+            }
+            Toggle("No App Groups or iCloud", isOn: $custom.stripGroups)
             Toggle("Show in Files app", isOn: $custom.fileSharing)
             Toggle("Allow all devices", isOn: $custom.allowAllDevices)
             LabeledField("Minimum iOS", text: $custom.minimumOS, placeholder: info.minimumOs ?? "—", keyboard: .decimalPad)
@@ -428,7 +444,7 @@ private struct SignOptionsForm: View {
                 if info.extensionCount > 0 {
                     Text(extensionFooter)
                 }
-                Text("Show in Files exposes the app's Documents folder. Allow all devices removes iPhone/iPad-only and hardware restrictions. Lowering the minimum iOS only helps if the app doesn't really need newer APIs.")
+                Text("No App Groups or iCloud signs without them: fixes apps that fail over those, and saves a free account's App Groups; features that share data between the app and its widgets stop working. Show in Files exposes the app's Documents folder. Allow all devices removes iPhone/iPad-only and hardware requirements (the \"required device capabilities\" list). Lowering the minimum iOS only helps if the app doesn't really need newer APIs.")
             }
         }
     }
@@ -442,6 +458,25 @@ private struct SignOptionsForm: View {
             return count + " Kept, but signed with the main app's App ID, so no extra App IDs are used. Extensions that need their own entitlements (some widgets, notification or share extensions) may not work."
         case .remove:
             return count + " Removed. The app itself still works; its widgets and extensions won't."
+        }
+    }
+
+    private var otherExtensions: [ExtensionInfo] { info.extensions.filter { $0.kind != "Watch app" } }
+    private var hasWatchApp: Bool { info.extensions.contains { $0.kind == "Watch app" } }
+
+    private var appearanceSection: some View {
+        Section {
+            Toggle("All orientations", isOn: $custom.allOrientations)
+            Picker("Appearance", selection: $custom.appearanceMode) {
+                Text("System").tag("")
+                Text("Always Light").tag("Light")
+                Text("Always Dark").tag("Dark")
+            }
+            Toggle("Classic look (no Liquid Glass)", isOn: $custom.classicLook)
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("All orientations lets portrait-only apps rotate and removes the iPad full-screen lock. Classic look keeps the pre-iOS 26 design for apps that look broken with Liquid Glass.")
         }
     }
 
@@ -910,4 +945,34 @@ struct AppIconView: View {
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// Turn individual extensions on or off.
+private struct ExtensionPicker: View {
+    let extensions: [ExtensionInfo]
+    @Binding var custom: Customization
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(extensions, id: \.path) { ext in
+                    Toggle(isOn: Binding(get: { custom.keeps(ext) }, set: { custom.setKeeps(ext, $0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ext.name)
+                            Text([ext.kind, ext.bundleId].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            } footer: {
+                Text("Turned-off extensions are deleted before signing. Each kept one needs its own App ID unless \"Keep, use main App ID\" is picked.")
+            }
+            Section {
+                Button("Keep All") { for ext in extensions { custom.setKeeps(ext, true) } }
+                Button("Remove All") { for ext in extensions { custom.setKeeps(ext, false) } }
+            }
+        }
+        .navigationTitle("Extensions")
+        .navigationBarTitleDisplayMode(.inline)
+    }
 }

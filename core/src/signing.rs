@@ -42,6 +42,18 @@ pub struct IpaInfo {
     /// Entitlements embedded in the app's and its extensions' signatures
     /// (empty for unsigned apps). Used to turn on matching capabilities.
     pub requested_entitlements: Vec<String>,
+    /// Extensions, Watch apps and App Clips inside the app.
+    pub extensions: Vec<ExtensionInfo>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ExtensionInfo {
+    /// Relative to the .app, e.g. "PlugIns/Share.appex" or "Watch/App.app".
+    pub path: String,
+    pub name: String,
+    pub bundle_id: Option<String>,
+    /// "Share", "Widget", "Watch app", … (from NSExtensionPointIdentifier).
+    pub kind: String,
 }
 
 /// One generated icon PNG, e.g. "SignerIcon60x60@3x.png" or
@@ -110,6 +122,20 @@ pub struct SignOptions {
     pub keep_info_bundle_id: bool,
     /// Sign with this .p12 + profiles instead of the Apple ID (no Apple servers).
     pub certificate: Option<crate::certsign::CertificateSigning>,
+    /// Deletes the Watch folder (a Watch app without a profile blocks signing).
+    pub remove_watch_app: bool,
+    /// Extensions to delete, as `ExtensionInfo::path`.
+    pub removed_extensions: Vec<String>,
+    /// No App Group, no App Group / iCloud entitlements.
+    pub strip_groups_icloud: bool,
+    /// All four orientations on iPhone and iPad.
+    pub unlock_orientations: bool,
+    /// "Light" or "Dark" forces that appearance.
+    pub appearance: Option<String>,
+    /// Keeps the pre-iOS 26 look (UIDesignRequiresCompatibility).
+    pub disable_liquid_glass: bool,
+    pub name_prefix: Option<String>,
+    pub name_suffix: Option<String>,
 }
 
 impl SignOptions {
@@ -137,6 +163,14 @@ impl SignOptions {
             exact_bundle_id: false,
             keep_info_bundle_id: false,
             certificate: None,
+            remove_watch_app: false,
+            removed_extensions: Vec::new(),
+            strip_groups_icloud: false,
+            unlock_orientations: false,
+            appearance: None,
+            disable_liquid_glass: false,
+            name_prefix: None,
+            name_suffix: None,
         }
     }
 }
@@ -277,6 +311,38 @@ pub fn inspect_ipa(path: String) -> Result<IpaInfo, CoreError> {
         .map(str::to_string)
         .collect::<Vec<_>>();
     let extension_count = nested_plists.len() as u32;
+    let mut extensions = Vec::new();
+    for plist_name in &nested_plists {
+        let Some(dict) = read_entry(&mut zip, plist_name)
+            .and_then(|b| Value::from_reader(std::io::Cursor::new(b)).ok())
+            .and_then(Value::into_dictionary)
+        else {
+            continue;
+        };
+        let path = plist_name[prefix.len()..].trim_end_matches("/Info.plist").to_string();
+        let dir = path.split('/').next().unwrap_or("");
+        let point = dict
+            .get("NSExtension")
+            .and_then(Value::as_dictionary)
+            .and_then(|e| string(e, "NSExtensionPointIdentifier"))
+            .or_else(|| {
+                dict.get("EXAppExtensionAttributes")
+                    .and_then(Value::as_dictionary)
+                    .and_then(|e| string(e, "EXExtensionPointIdentifier"))
+            });
+        let kind = match dir {
+            "Watch" => "Watch app".to_string(),
+            "AppClips" => "App Clip".to_string(),
+            _ => point.as_deref().map(extension_kind).unwrap_or_else(|| "Extension".to_string()),
+        };
+        let file = path.rsplit('/').next().unwrap_or(&path);
+        extensions.push(ExtensionInfo {
+            name: display_name(&dict).unwrap_or_else(|| file.rsplit_once('.').map(|(n, _)| n).unwrap_or(file).to_string()),
+            bundle_id: string(&dict, "CFBundleIdentifier"),
+            kind,
+            path,
+        });
+    }
 
     // Executables to scan: the app's own, then each extension's.
     let main_exec = string(&info, "CFBundleExecutable")
@@ -324,7 +390,37 @@ pub fn inspect_ipa(path: String) -> Result<IpaInfo, CoreError> {
         size_bytes,
         icon_png,
         requested_entitlements,
+        extensions,
     })
+}
+
+/// "com.apple.widgetkit-extension" → "Widget".
+fn extension_kind(point: &str) -> String {
+    let known = [
+        ("widgetkit", "Widget"),
+        ("share-services", "Share"),
+        ("ui-services", "Action"),
+        ("keyboard-service", "Keyboard"),
+        ("usernotifications.content", "Notification Content"),
+        ("usernotifications.service", "Notification Service"),
+        ("intents-ui", "Siri UI"),
+        ("intents", "Siri"),
+        ("appintents", "App Intents"),
+        ("fileprovider", "File Provider"),
+        ("broadcast", "Screen Broadcast"),
+        ("callkit", "Call Directory"),
+        ("Safari", "Safari"),
+        ("networkextension", "Network"),
+        ("message-payload-provider", "iMessage"),
+        ("photo-editing", "Photo Editing"),
+        ("spotlight", "Spotlight"),
+        ("watchkit", "Watch"),
+    ];
+    known
+        .iter()
+        .find(|(key, _)| point.contains(key))
+        .map(|(_, name)| name.to_string())
+        .unwrap_or_else(|| point.rsplit('.').next().unwrap_or(point).replace('-', " "))
 }
 
 // ---------- bundle edits before signing ----------
@@ -358,12 +454,42 @@ fn apply_options(app_dir: &Path, options: &SignOptions) -> Result<(), CoreError>
         }
     }
 
+    if options.remove_watch_app {
+        let watch = app_dir.join("Watch");
+        if watch.exists() {
+            fs::remove_dir_all(&watch).map_err(CoreError::internal)?;
+            tracing::info!("Removed the Watch app");
+        }
+    }
+    for relative in &options.removed_extensions {
+        // Only paths inside the app's extension folders.
+        let first = relative.split('/').next().unwrap_or("");
+        if relative.contains("..") || !EXTENSION_DIRS.contains(&first) {
+            continue;
+        }
+        let path = app_dir.join(relative);
+        if path.exists() {
+            fs::remove_dir_all(&path).map_err(CoreError::internal)?;
+            tracing::info!("Removed {relative}");
+        }
+    }
+
     let info_path = app_dir.join("Info.plist");
     let mut info = read_plist(&info_path)?;
     let old_id = string(&info, "CFBundleIdentifier").unwrap_or_default();
 
-    if let Some(name) = options.custom_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        info.insert("CFBundleDisplayName".into(), Value::String(name.to_string()));
+    let base_name = options
+        .custom_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string);
+    let prefix = options.name_prefix.as_deref().unwrap_or("");
+    let suffix = options.name_suffix.as_deref().unwrap_or("");
+    if base_name.is_some() || !prefix.is_empty() || !suffix.is_empty() {
+        let base = base_name.or_else(|| display_name(&info)).unwrap_or_default();
+        let name = format!("{prefix}{base}{suffix}");
+        info.insert("CFBundleDisplayName".into(), Value::String(name.clone()));
         tracing::info!("Display name set to {name}");
     }
 
@@ -470,6 +596,25 @@ fn apply_info_changes(app_dir: &Path, info: &mut Dictionary, o: &SignOptions) ->
     }
     if o.promotion {
         set(info, "CADisableMinimumFrameDurationOnPhone", Value::Boolean(true));
+    }
+    if o.unlock_orientations {
+        let all = Value::Array(
+            ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+             "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+                .iter()
+                .map(|o| Value::String(o.to_string()))
+                .collect(),
+        );
+        set(info, "UISupportedInterfaceOrientations", all.clone());
+        set(info, "UISupportedInterfaceOrientations~ipad", all);
+        info.remove("UIRequiresFullScreen");
+        info.remove("UIRequiresFullScreen~ipad");
+    }
+    if let Some(style) = o.appearance.as_deref().filter(|s| *s == "Light" || *s == "Dark") {
+        set(info, "UIUserInterfaceStyle", Value::String(style.into()));
+    }
+    if o.disable_liquid_glass {
+        set(info, "UIDesignRequiresCompatibility", Value::Boolean(true));
     }
     if o.game_mode {
         set(info, "GCSupportsGameMode", Value::Boolean(true));
@@ -937,6 +1082,7 @@ async fn sign_with_apple_id(
         false,
     );
     sideloader.set_exact_bundle_id(options.exact_bundle_id);
+    sideloader.set_strip_groups_icloud(options.strip_groups_icloud);
     sideloader.set_keep_info_bundle_id(options.keep_info_bundle_id && !options.exact_bundle_id);
     if options.exact_bundle_id {
         tracing::info!("Keeping the exact bundle ID (no team ID suffix)");
@@ -1146,5 +1292,56 @@ mod tests {
         nested_bundles(&app, &mut left);
         assert!(left.is_empty(), "extensions left: {left:?}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn customize_options_edit_bundle() {
+        let root = std::env::temp_dir().join(format!("signer-custom-{}", std::process::id()));
+        let app = root.join("Payload/Demo.app");
+        let _ = fs::remove_dir_all(&root);
+        for dir in ["PlugIns/Share.appex", "PlugIns/Widget.appex", "Watch/DemoWatch.app"] {
+            fs::create_dir_all(app.join(dir)).unwrap();
+            let mut d = Dictionary::new();
+            d.insert("CFBundleIdentifier".into(), Value::String(format!("com.example.demo.{}", dir.len())));
+            write_plist(&app.join(dir).join("Info.plist"), &d).unwrap();
+        }
+        let mut info = Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), Value::String("com.example.demo".into()));
+        info.insert("CFBundleDisplayName".into(), Value::String("Demo".into()));
+        info.insert("UIRequiresFullScreen".into(), Value::Boolean(true));
+        write_plist(&app.join("Info.plist"), &info).unwrap();
+
+        let options = SignOptions {
+            remove_watch_app: true,
+            removed_extensions: vec!["PlugIns/Widget.appex".into(), "../escape".into()],
+            unlock_orientations: true,
+            appearance: Some("Dark".into()),
+            disable_liquid_glass: true,
+            name_prefix: Some("✦ ".into()),
+            name_suffix: Some("+".into()),
+            ..SignOptions::plain()
+        };
+        apply_options(&app, &options).unwrap();
+        assert!(!app.join("Watch").exists());
+        assert!(!app.join("PlugIns/Widget.appex").exists());
+        assert!(app.join("PlugIns/Share.appex").exists());
+        let info = read_plist(&app.join("Info.plist")).unwrap();
+        assert_eq!(string(&info, "CFBundleDisplayName").as_deref(), Some("✦ Demo+"));
+        assert_eq!(string(&info, "UIUserInterfaceStyle").as_deref(), Some("Dark"));
+        assert_eq!(info.get("UIDesignRequiresCompatibility").and_then(Value::as_boolean), Some(true));
+        assert!(info.get("UIRequiresFullScreen").is_none());
+        assert_eq!(info.get("UISupportedInterfaceOrientations").and_then(Value::as_array).map(Vec::len), Some(4));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strips_group_and_icloud_entitlements() {
+        let mut d = Dictionary::new();
+        for key in ["com.apple.security.application-groups", "com.apple.developer.icloud-container-identifiers",
+                    "com.apple.developer.ubiquity-kvstore-identifier", "get-task-allow"] {
+            d.insert(key.into(), Value::Boolean(true));
+        }
+        isideload::sideload::sign::strip_groups_and_icloud(&mut d);
+        assert_eq!(d.keys().collect::<Vec<_>>(), vec!["get-task-allow"]);
     }
 }

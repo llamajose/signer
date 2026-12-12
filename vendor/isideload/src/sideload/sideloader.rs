@@ -45,6 +45,8 @@ pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     /// bundle IDs in the Info.plists unchanged (how some tools sign), so the app
     /// can upgrade an install that was signed that way.
     keep_info_bundle_id: bool,
+    /// Signer patch: no App Group and no App Group / iCloud entitlements.
+    strip_groups_icloud: bool,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
@@ -73,6 +75,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             team: None,
             exact_bundle_id: false,
             keep_info_bundle_id: false,
+            strip_groups_icloud: false,
         }
     }
 
@@ -85,6 +88,12 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
     /// must be available to this team.
     pub fn set_exact_bundle_id(&mut self, exact: bool) {
         self.exact_bundle_id = exact;
+    }
+
+    /// Don't create or assign an App Group, and sign without App Group and
+    /// iCloud entitlements. SideStore/AltStore keep theirs (they need it).
+    pub fn set_strip_groups_icloud(&mut self, strip: bool) {
+        self.strip_groups_icloud = strip;
     }
 
     /// Sign the app at the provided path and return the path to the signed app bundle (in a temp dir). To sign and install, see [`Self::install_app`].
@@ -165,19 +174,27 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             }
         );
 
-        let app_group = self
-            .dev_session
-            .ensure_app_group(&team, &main_app_name, &group_identifier, None)
-            .await?;
+        let strip_groups = self.strip_groups_icloud && special.is_none();
+        let app_group = if strip_groups {
+            None
+        } else {
+            Some(
+                self.dev_session
+                    .ensure_app_group(&team, &main_app_name, &group_identifier, None)
+                    .await?,
+            )
+        };
 
         for app_id in app_ids.iter_mut() {
-            app_id
-                .ensure_group_feature(&mut self.dev_session, &team)
-                .await?;
+            if let Some(app_group) = &app_group {
+                app_id
+                    .ensure_group_feature(&mut self.dev_session, &team)
+                    .await?;
 
-            self.dev_session
-                .assign_app_group(&team, &app_group, app_id, None)
-                .await?;
+                self.dev_session
+                    .assign_app_group(&team, app_group, app_id, None)
+                    .await?;
+            }
 
             if increased_memory_limit {
                 self.dev_session
@@ -292,6 +309,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             &mut provisioning_profiles,
             &special,
             &team,
+            strip_groups,
             progress_callback,
         )
         .await

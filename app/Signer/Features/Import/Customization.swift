@@ -29,6 +29,34 @@ struct Customization: Codable, Hashable {
     var keepInfoBundleId: Bool?
     /// Imported certificate to sign with instead of the Apple ID (CertificateStore ID).
     var certificateId: String?
+    // Optional so settings saved before these existed still decode.
+    var removeWatchApp: Bool?
+    /// Extension paths (ExtensionInfo.path) to delete.
+    var removedExtensions: [String]?
+    var stripGroupsICloud: Bool?
+    var unlockOrientations: Bool?
+    /// "Light" or "Dark"; nil follows the system.
+    var appearance: String?
+    var disableLiquidGlass: Bool?
+    var namePrefix: String?
+    var nameSuffix: String?
+
+    /// Non-optional views of the options above, for bindings.
+    var removeWatch: Bool { get { removeWatchApp ?? false } set { removeWatchApp = newValue } }
+    var stripGroups: Bool { get { stripGroupsICloud ?? false } set { stripGroupsICloud = newValue } }
+    var allOrientations: Bool { get { unlockOrientations ?? false } set { unlockOrientations = newValue } }
+    var classicLook: Bool { get { disableLiquidGlass ?? false } set { disableLiquidGlass = newValue } }
+    var prefix: String { get { namePrefix ?? "" } set { namePrefix = newValue } }
+    var suffix: String { get { nameSuffix ?? "" } set { nameSuffix = newValue } }
+    var appearanceMode: String { get { appearance ?? "" } set { appearance = newValue.isEmpty ? nil : newValue } }
+
+    func keeps(_ ext: ExtensionInfo) -> Bool { !(removedExtensions ?? []).contains(ext.path) }
+
+    mutating func setKeeps(_ ext: ExtensionInfo, _ keep: Bool) {
+        var removed = Set(removedExtensions ?? [])
+        if keep { removed.remove(ext.path) } else { removed.insert(ext.path) }
+        removedExtensions = removed.isEmpty ? nil : removed.sorted()
+    }
 
     enum BundleIdMode: Hashable, CaseIterable, Identifiable {
         case addTeamId, exact, exactTeamAppId
@@ -79,8 +107,10 @@ struct Customization: Codable, Hashable {
         [customName, customBundleId, customVersion, customBuild, minimumOS].filter { !$0.trimmed.isEmpty }.count
             + [removeExtensions, shareMainAppId == true, bundleIdMode != .addTeamId, fileSharing, allowAllDevices,
                promotion, gameMode,
-               increasedMemoryLimit, extendedVirtualAddressing, hasCustomIcon].filter { $0 }.count
-            + plistEdits.count + tweaks.count
+               increasedMemoryLimit, extendedVirtualAddressing, hasCustomIcon,
+               removeWatch, stripGroups, allOrientations, classicLook, appearance != nil,
+               !prefix.isEmpty, !suffix.isEmpty].filter { $0 }.count
+            + plistEdits.count + tweaks.count + (removedExtensions?.count ?? 0)
     }
 
     func signOptions(icons: [IconImage], deviceUdid: String?, deviceName: String,
@@ -106,7 +136,15 @@ struct Customization: Codable, Hashable {
             shareMainAppId: !removeExtensions && shareMainAppId == true,
             exactBundleId: exactBundleId == true,
             keepInfoBundleId: exactBundleId != true && keepInfoBundleId == true,
-            certificate: certificate)
+            certificate: certificate,
+            removeWatchApp: removeWatch,
+            removedExtensions: removeExtensions ? [] : (removedExtensions ?? []),
+            stripGroupsIcloud: stripGroups,
+            unlockOrientations: allOrientations,
+            appearance: appearance,
+            disableLiquidGlass: classicLook,
+            namePrefix: prefix.isEmpty ? nil : prefix,
+            nameSuffix: suffix.isEmpty ? nil : suffix)
     }
 }
 
