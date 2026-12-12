@@ -104,7 +104,7 @@ struct GetSourceAppIntent: AppIntent {
 struct RefreshAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Refresh App"
     static var description = IntentDescription(
-        "Re-signs and reinstalls one Signer app with its saved settings. LocalDevVPN must be connected.")
+        "Re-signs and reinstalls one Signer app with its saved settings. Your connection (LocalDevVPN, the WireGuard loopback or a proxy app) must be on.")
     static var openAppWhenRun = false
 
     @Parameter(title: "App")

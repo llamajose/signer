@@ -10,6 +10,10 @@ name = "signer_core"
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+# Userspace WireGuard for the built-in loopback (BSD-3-Clause)
+boringtun = { version = "0.7.1", default-features = false }
+base64 = "0.22"
+ring = "0.17"
 bzip2-rs = "0.1"
 p12-keystore = { package = "isideload-p12-keystore", version = "0.3.0-rc4" }
 apple-codesign-quick = "0.1"

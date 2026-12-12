@@ -205,8 +205,10 @@ private struct SetupChecklist: View {
                  action: "Import") {
                 model.selectedTab = .account
             }
-            Step(done: portal.vpnConnected, title: "Connect LocalDevVPN",
-                 detail: "Open LocalDevVPN and tap Connect, on Wi-Fi", action: nil, link: Self.localDevVPN) {}
+            Step(done: portal.vpnConnected, title: ConnectionModel.shared.setupStep.title,
+                 detail: ConnectionModel.shared.setupStep.detail, action: "Set Up") {
+                model.selectedTab = .account
+            }
         }
         .glassCard()
     }

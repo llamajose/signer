@@ -85,13 +85,17 @@ struct AccountView: View {
                         Label("Export p12 + Profile", systemImage: "archivebox")
                     }
                     .disabled(account.account == nil)
-                    LabeledContent {
-                        HStack(spacing: 6) {
-                            Text(portal.vpnConnected ? "Connected" : "Not connected").foregroundStyle(.secondary)
-                            StatusDot(level: portal.vpnConnected ? .good : .unknown)
-                        }
+                    NavigationLink {
+                        ConnectionView()
                     } label: {
-                        Label("LocalDevVPN", systemImage: "network")
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                Text(portal.vpnConnected ? "Connected" : "Not connected").foregroundStyle(.secondary)
+                                StatusDot(level: portal.vpnConnected ? .good : .unknown)
+                            }
+                        } label: {
+                            Label("Connection", systemImage: "network")
+                        }
                     }
                     if portal.hasPairingFile {
                         Button {
@@ -117,7 +121,7 @@ struct AccountView: View {
                     } else if let device = portal.device {
                         Text("Reached \(device.name ?? "this iPhone")\(device.iosVersion.map { " (iOS \($0))" } ?? "") via \(device.transport).")
                     } else {
-                        Text("Use iloader's pairing file, or the RemotePairing (JIT) file from StikDebug/Madeira. Connect LocalDevVPN to install apps.")
+                        Text("Use iloader's pairing file, the RemotePairing (JIT) file from StikDebug/Madeira, or create one on this iPhone. Set up a Connection to install apps.")
                     }
                 }
 
@@ -283,7 +287,7 @@ private struct AutoRefreshSection: View {
         } header: {
             Text("Auto-Refresh")
         } footer: {
-            Text("iOS runs background refresh when it decides to (often overnight while charging), refreshing apps that expire within 3 days and installing updates for apps set to Update Automatically (touch and hold an app on the Apps tab). Updates that can't finish there (no LocalDevVPN, very big apps) send a \"ready to install\" notification. For a dependable schedule, add Signer's **Refresh Apps** action to a daily Shortcuts automation (Shortcuts > Automation > Time of Day). Either way LocalDevVPN has to be connected, and if Apple asks for 2FA you'll need to open Signer.")
+            Text("iOS runs background refresh when it decides to (often overnight while charging), refreshing apps that expire within 3 days and installing updates for apps set to Update Automatically (touch and hold an app on the Apps tab). Updates that can't finish there (no connection, very big apps) send a \"ready to install\" notification. For a dependable schedule, add Signer's **Refresh Apps** action to a daily Shortcuts automation (Shortcuts > Automation > Time of Day). Either way your connection has to be on (LocalDevVPN or a proxy app; the WireGuard loopback only works while Signer is running), and if Apple asks for 2FA you'll need to open Signer.")
         }
     }
 }

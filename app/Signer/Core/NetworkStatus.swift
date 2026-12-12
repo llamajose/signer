@@ -38,7 +38,7 @@ struct CellularInstallHelp: View {
             Label("Installing without Wi-Fi", systemImage: "antenna.radiowaves.left.and.right")
                 .font(.subheadline.weight(.semibold))
             Step(number: 1, text: "Sign the app with Cellular Data on. Signing talks to Apple.")
-            Step(number: 2, text: "Make sure LocalDevVPN is connected.")
+            Step(number: 2, text: "Make sure LocalDevVPN is connected (the WireGuard loopback only works on Wi-Fi).")
             Step(number: 3, text: "Turn off Cellular Data (Control Center, or Settings → Cellular).")
             Step(number: 4, text: "Tap Install.")
             Step(number: 5, text: "When it says Uploading, turn Cellular Data back on.")

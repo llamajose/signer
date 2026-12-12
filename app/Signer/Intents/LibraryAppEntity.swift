@@ -49,7 +49,7 @@ struct SignerIntentError: Error, CustomLocalizedStringResourceConvertible {
 struct LaunchWithJITIntent: AppIntent {
     static var title: LocalizedStringResource = "Launch with JIT"
     static var description = IntentDescription(
-        "Opens the app with JIT enabled using StikDebug. StikDebug must be installed and set up, and LocalDevVPN connected.")
+        "Opens the app with JIT enabled using StikDebug. StikDebug must be installed and set up, and a loopback connection on.")
     static var openAppWhenRun = true
 
     @Parameter(title: "App")

@@ -5,7 +5,7 @@ import AppIntents
 struct RefreshAppsIntent: AppIntent {
     static var title: LocalizedStringResource = "Refresh Apps"
     static var description = IntentDescription(
-        "Re-signs and reinstalls apps signed with Signer that expire soon. LocalDevVPN must be connected.")
+        "Re-signs and reinstalls apps signed with Signer that expire soon. Your connection (LocalDevVPN, the WireGuard loopback or a proxy app) must be on.")
     static var openAppWhenRun = false
 
     @Parameter(title: "Expiring within (days)", description: "Use 0 to refresh every app.", default: 3)

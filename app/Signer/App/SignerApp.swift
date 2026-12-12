@@ -39,6 +39,10 @@ struct SignerApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background { BackgroundRefresh.schedule() }
+                    if phase == .active {
+                        ConnectionModel.shared.startLoopbackIfNeeded()
+                        ConnectionModel.shared.refresh(force: true)
+                    }
                 }
         }
     }

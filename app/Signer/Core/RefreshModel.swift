@@ -90,8 +90,8 @@ final class RefreshModel {
     /// asking the user for anything.
     func readyForUnattendedInstall() async -> Bool {
         guard await AppServices.shared.ensureSignedIn(interactive: false) else { return false }
-        portal.refreshVPN()
-        return portal.hasPairingFile && portal.vpnConnected
+        guard portal.hasPairingFile else { return false }
+        return await ConnectionModel.shared.check()
     }
 
     // MARK: Many apps
@@ -130,8 +130,8 @@ final class RefreshModel {
         guard portal.hasPairingFile else {
             return finish(Summary(message: "Import a pairing file in Signer first.", failed: 1), notify)
         }
-        guard portal.vpnConnected else {
-            return finish(Summary(message: "LocalDevVPN isn't connected, so nothing was refreshed.", failed: 1), notify)
+        guard await ConnectionModel.shared.check() else {
+            return finish(Summary(message: "Nothing was refreshed. " + ConnectionModel.shared.notReadyMessage, failed: 1), notify)
         }
         let summary = await refreshAll(withinDays: withinDays, interactive: false)
         let worthTelling = summary.refreshed > 0 || summary.failed > 0

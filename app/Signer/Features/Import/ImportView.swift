@@ -506,7 +506,7 @@ private struct SignOptionsForm: View {
             } else if !portal.hasPairingFile {
                 Text("Import a pairing file on the Account tab to install straight to this iPhone.")
             } else if !portal.vpnConnected {
-                Text("Connect LocalDevVPN before installing.")
+                Text(ConnectionModel.shared.notReadyMessage)
             } else if custom.changedCount > 0 {
                 Text("\(custom.changedCount) customization\(custom.changedCount == 1 ? "" : "s") will be applied.")
             }

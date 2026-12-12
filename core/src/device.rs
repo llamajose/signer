@@ -51,7 +51,7 @@ pub struct DeviceInfo {
     pub udid: String,
     pub name: Option<String>,
     pub ios_version: Option<String>,
-    /// "LocalDevVPN loopback" or "RemotePairing tunnel".
+    /// "lockdown loopback" or "RemotePairing tunnel".
     pub transport: String,
 }
 
@@ -102,7 +102,7 @@ enum Connection {
 fn unreachable_error(detail: impl std::fmt::Display) -> CoreError {
     tracing::warn!("Device unreachable: {detail}");
     CoreError::internal(
-        "Can't reach this iPhone. Open LocalDevVPN, tap Connect, make sure you're on Wi-Fi, then try again.",
+        "Can't reach this iPhone. Turn on your connection (Account › Connection: LocalDevVPN, the WireGuard loopback or a proxy app), make sure you're on Wi-Fi, then try again.",
     )
 }
 
@@ -142,7 +142,7 @@ async fn connect_lockdown(bytes: &[u8]) -> Result<(Connection, DeviceInfo), Core
     };
     Ok((
         Connection::Lockdown(provider),
-        DeviceInfo { udid: info.udid, name: Some(info.name), ios_version: None, transport: "LocalDevVPN loopback".into() },
+        DeviceInfo { udid: info.udid, name: Some(info.name), ios_version: None, transport: "lockdown loopback".into() },
     ))
 }
 

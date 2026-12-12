@@ -13,7 +13,8 @@ final class PortalModel {
     private(set) var device: DeviceInfo?
     private(set) var isTestingConnection = false
     private(set) var connectionError: String?
-    private(set) var vpnConnected = LocalDevVPN.isConnected()
+    /// Whether this iPhone answers on 10.7.0.1 (see ConnectionModel).
+    var vpnConnected: Bool { ConnectionModel.shared.ready }
     private(set) var certificate: StoredCertificate?
     private(set) var appIdUsage: AppIdUsage?
     private(set) var lastExport: SigningExport?
@@ -97,7 +98,7 @@ final class PortalModel {
     }
 
     func refreshVPN() {
-        vpnConnected = LocalDevVPN.isConnected()
+        ConnectionModel.shared.refresh()
     }
 
     // MARK: Connection

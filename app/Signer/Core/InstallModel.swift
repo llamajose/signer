@@ -26,8 +26,8 @@ final class InstallModel {
             errors[app.id] = "Import a pairing file on the Account tab first."
             return false
         }
-        guard portal.vpnConnected else {
-            errors[app.id] = "LocalDevVPN isn't connected. Open LocalDevVPN, tap Connect, then try again."
+        guard await ConnectionModel.shared.check() else {
+            errors[app.id] = ConnectionModel.shared.notReadyMessage
             return false
         }
         progress[app.id] = Progress(fraction: 0, stage: "Connecting")
