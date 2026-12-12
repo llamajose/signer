@@ -46,14 +46,19 @@ jobs:
       - name: Version
         id: version
         run: |
+          # iOS only accepts numbers for the version, so test builds are 0.0.0
+          # and the commit goes in the file name.
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+            LABEL="$VERSION"
           else
-            VERSION="0.0.0-$(git rev-parse --short HEAD)"
+            VERSION="0.0.0"
+            LABEL="0.0.0-$(git rev-parse --short HEAD)"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
           echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          echo "Building Signer $VERSION (${{ github.run_number }})"
+          echo "Building Signer $LABEL (${{ github.run_number }})"
 
       - name: Build Rust core
         run: ./scripts/build-core.sh
@@ -79,7 +84,7 @@ jobs:
       - name: Package IPA
         id: package
         run: |
-          NAME="Signer-${{ steps.version.outputs.version }}-unsigned.ipa"
+          NAME="Signer-${{ steps.version.outputs.label }}-unsigned.ipa"
           rm -rf build/ipa && mkdir -p build/ipa/Payload
           cp -R build/dd/Build/Products/Release-iphoneos/Signer.app build/ipa/Payload/
           (cd build/ipa && zip -qry "../$NAME" Payload)
