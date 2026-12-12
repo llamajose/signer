@@ -1,0 +1,117 @@
+name: Build IPA
+
+# Builds an unsigned Signer.ipa.
+# - Push a tag like v0.2.0: builds and publishes a GitHub release with the IPA.
+#   Release notes come from .github/release-notes/<tag>.md if it exists.
+# - Run it by hand (Actions > Build IPA > Run workflow): builds and keeps the
+#   IPA as a downloadable artifact on the run.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-ios-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-ios-
+
+      - name: Install tools
+        run: |
+          brew install xcodegen
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          xcodebuild -version
+          rustc --version
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-$(git rev-parse --short HEAD)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "Building Signer $VERSION (${{ github.run_number }})"
+
+      - name: Build Rust core
+        run: ./scripts/build-core.sh
+
+      - name: Generate Xcode project
+        working-directory: app
+        run: xcodegen generate
+
+      - name: Build app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project app/Signer.xcodeproj \
+            -scheme Signer \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="${{ steps.version.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build }}" \
+            build | tail -n 40
+
+      - name: Package IPA
+        id: package
+        run: |
+          NAME="Signer-${{ steps.version.outputs.version }}-unsigned.ipa"
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/Signer.app build/ipa/Payload/
+          (cd build/ipa && zip -qry "../$NAME" Payload)
+          SHA=$(shasum -a 256 "build/$NAME" | cut -d' ' -f1)
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          ls -la "build/$NAME"
+          echo "SHA-256: $SHA"
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" -c "Print CFBundleVersion" \
+            build/ipa/Payload/Signer.app/Info.plist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: build/${{ steps.package.outputs.name }}
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          NOTES=".github/release-notes/$TAG.md"
+          {
+            if [[ -f "$NOTES" ]]; then cat "$NOTES"; echo; fi
+            echo "**SHA-256:** \`${{ steps.package.outputs.sha }}\`"
+          } > build/notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "build/${{ steps.package.outputs.name }}" --clobber
+          else
+            ARGS=(--title "Signer ${{ steps.version.outputs.version }}" --notes-file build/notes.md)
+            [[ "${{ steps.version.outputs.version }}" == 0.* ]] && ARGS+=(--prerelease)
+            gh release create "$TAG" "build/${{ steps.package.outputs.name }}" "${ARGS[@]}"
+          fi
