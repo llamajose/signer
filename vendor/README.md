@@ -9,8 +9,9 @@ Source: https://github.com/nab138/isideload. Changed files:
 - `src/sideload/bundle.rs`: app extensions in `Extensions/` (ExtensionKit) are found and signed.
 - `src/sideload/cert_identity.rs`: `CertificateIdentity::existing` finds the certificate that
   matches the stored private key without requesting a new one.
-- `src/sideload/sideloader.rs`: options to keep the exact bundle ID (no team suffix) and to keep
-  the bundle ID in Info.plist.
+- `src/sideload/sideloader.rs`: options to keep the exact bundle ID (no team suffix), to keep
+  the bundle ID in Info.plist, and to skip the App Group.
+- `src/sideload/sign.rs`: optional removal of App Group and iCloud entitlements before signing.
 
 ## apple-codesign-quick 0.1.0 (LGPL-2.1-or-later, Dadoum)
 
