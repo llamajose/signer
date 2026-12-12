@@ -19,6 +19,7 @@ mod logging;
 mod macho;
 mod portal;
 mod loopback;
+mod pairing_host;
 mod repos;
 mod signing;
 mod storage;
@@ -28,6 +29,7 @@ pub use auth::{
     AccountInfo, TeamInfo, TrustedPhone, TwoFactorAction, TwoFactorHandler, TwoFactorMethod,
     TwoFactorPrompt, current_account, default_anisette_url, sign_in, sign_out,
 };
+pub use pairing_host::{HostedPairing, PairingHostListener, TxtEntry, cancel_device_pairing, host_device_pairing};
 pub use loopback::{ConnectionProbe, LoopbackStatus, loopback_config, loopback_status, probe_connection, start_loopback};
 pub use repos::{RepoIndex, RepoPackage, download_repo_package, fetch_repo, tweak_targets};
 pub use certsign::{CertificateSigning, ImportedCertificate, ProfileInfo, ProfileKind, read_mobileprovision, read_p12};

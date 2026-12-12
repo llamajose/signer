@@ -50,6 +50,18 @@ struct AccountView: View {
                         }
                     }
                     .tint(.primary)
+                    if DevicePairing.supported {
+                        NavigationLink {
+                            DevicePairingView()
+                        } label: {
+                            Label("Create Pairing File on This iPhone", systemImage: "iphone.radiowaves.left.and.right")
+                        }
+                    }
+                    if let share = portal.pairingFileForSharing() {
+                        ShareLink(item: share) {
+                            Label("Share Pairing File", systemImage: "square.and.arrow.up")
+                        }
+                    }
                     if let usage = portal.appIdUsage {
                         VStack(alignment: .leading, spacing: 6) {
                             LabeledContent {

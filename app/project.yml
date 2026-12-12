@@ -37,6 +37,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         UIBackgroundModes:
           - processing
+          - audio
+        NSLocalNetworkUsageDescription: Signer shows up as a computer on your Wi-Fi so this iPhone can pair with it, and reaches this iPhone's install service.
+        NSBonjourServices:
+          - _remotepairing-pairable-host._tcp
         BGTaskSchedulerPermittedIdentifiers:
           - com.llamajose.signer.refresh
         CFBundleURLTypes:

@@ -67,7 +67,16 @@ final class PortalModel {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            let data = try Data(contentsOf: url)
+            try savePairingData(try Data(contentsOf: url))
+        } catch {
+            lastError = Self.message(for: error) ?? "Couldn't import the pairing file."
+        }
+    }
+
+    /// Stores a pairing file (imported, or made on this iPhone) as Signer's.
+    func savePairingData(_ data: Data) throws {
+        lastError = nil
+        do {
             let info = try readPairingFile(data: data)
             var dest = try Self.pairingFileURL
             try data.write(to: dest, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -81,10 +90,17 @@ final class PortalModel {
             UserDefaults.standard.set(info.udid, forKey: Self.udidKey)
             UserDefaults.standard.set(info.kind.storageKey, forKey: Self.kindKey)
             LogStore.shared.append(level: .info, target: "app",
-                                   message: "Imported \(info.kind.label) pairing file\(info.udid.map { " for \($0)" } ?? "")")
-        } catch {
-            lastError = Self.message(for: error) ?? "Couldn't import the pairing file."
+                                   message: "Saved \(info.kind.label) pairing file\(info.udid.map { " for \($0)" } ?? "")")
         }
+    }
+
+    /// A copy of the pairing file to share with other apps (StikDebug, LiveContainer…).
+    func pairingFileForSharing() -> URL? {
+        guard hasPairingFile, let source = try? Self.pairingFileURL else { return nil }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("SignerPairing.plist")
+        try? FileManager.default.removeItem(at: copy)
+        guard (try? FileManager.default.copyItem(at: source, to: copy)) != nil else { return nil }
+        return copy
     }
 
     var hasPairingFile: Bool {
