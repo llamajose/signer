@@ -123,6 +123,11 @@ final class DownloadQueue {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.bringToForeground() }
         }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.bringToForeground() }
+        }
         Task { await reconcile() }
     }
 
@@ -275,22 +280,29 @@ final class DownloadQueue {
         }
     }
 
-    private func adopt(_ running: [(String, URLSessionTask)]) {
-        let fm = FileManager.default
-        guard let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
-              let bundle = Bundle.main.bundleIdentifier else { return }
-        let tempDir = caches.appendingPathComponent("com.apple.nsurlsessiond/Downloads/\(bundle)", isDirectory: true)
-        let temps = ((try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix("CFNetworkDownload") }
-            .map { ($0, DownloadPaths.size($0)) }
+    /// Downloads being taken over right now (guards against willEnterForeground
+    /// and didBecomeActive both firing).
+    @ObservationIgnored private var takingOver: Set<String> = []
 
+    private func adopt(_ running: [(String, URLSessionTask)]) {
         for (id, task) in running where job(id)?.state == .downloading {
-            let received = task.countOfBytesReceived
+            guard let download = task as? URLSessionDownloadTask,
+                  foregroundTasks[id] == nil, takingOver.insert(id).inserted else { continue }
             let status = (task.response as? HTTPURLResponse)?.statusCode
-            // Match the task to its temp file by size; skip if it isn't clear-cut.
-            let candidates = temps.filter { $0.1 >= received && $0.1 - received < 4 << 20 }
-            guard received > 0, candidates.count == 1, let (temp, _) = candidates.first,
-                  let status, status == 200 || status == 206 else { continue }
+            backgroundDelegate.beginAdopting(id)
+            // Resume data names the exact temp file holding the bytes so far,
+            // and iOS keeps that file while the resume data exists.
+            download.cancel { [weak self] data in
+                Task { @MainActor in self?.finishAdopting(id, resumeData: data, status: status) }
+            }
+        }
+    }
+
+    private func finishAdopting(_ id: String, resumeData: Data?, status: Int?) {
+        takingOver.remove(id)
+        guard job(id)?.state == .downloading, foregroundTasks[id] == nil else { return }
+        let fm = FileManager.default
+        if let resumeData, let temp = Self.tempFile(in: resumeData), let status, status == 200 || status == 206 {
             let part = DownloadPaths.part(id)
             do {
                 if status == 200 || !fm.fileExists(atPath: part.path) {
@@ -300,21 +312,49 @@ final class DownloadQueue {
                 let writer = try FileHandle(forWritingTo: part)
                 _ = try writer.seekToEnd()
                 let reader = try FileHandle(forReadingFrom: temp)
-                var left = received
-                while left > 0, let chunk = try reader.read(upToCount: Int(min(left, 8 << 20))), !chunk.isEmpty {
+                while let chunk = try reader.read(upToCount: 8 << 20), !chunk.isEmpty {
                     try writer.write(contentsOf: chunk)
-                    left -= Int64(chunk.count)
                 }
                 try reader.close()
                 try writer.close()
-                guard left == 0 else { continue } // couldn't read it all: leave it in the background
+                try? fm.removeItem(at: temp)
+                launch(id) // on screen → full speed, from the end of the partial file
+                return
             } catch {
-                continue
+                LogStore.shared.append(level: .warn, target: "downloads", message: "Couldn't take over a background download: \(error.localizedDescription)")
             }
-            backgroundDelegate.beginAdopting(id)
-            task.cancel()
-            launch(id) // on screen → full speed, from the end of the partial file
         }
+        // Couldn't take it over: keep it going in the background from where it was.
+        if let resumeData {
+            let task = backgroundSession.downloadTask(withResumeData: resumeData)
+            task.taskDescription = id
+            task.resume()
+        } else {
+            launch(id)
+        }
+    }
+
+    /// The CFNetworkDownload temp file a background download's resume data points at.
+    private static func tempFile(in resumeData: Data) -> URL? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: resumeData, format: nil) else { return nil }
+        var names: [String] = []
+        func scan(_ value: Any) {
+            switch value {
+            case let text as String where text.contains("CFNetworkDownload"): names.append(text)
+            case let dict as [String: Any]: dict.values.forEach(scan)
+            case let array as [Any]: array.forEach(scan)
+            default: break
+            }
+        }
+        scan(plist)
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+              let bundle = Bundle.main.bundleIdentifier else { return nil }
+        let tempDir = caches.appendingPathComponent("com.apple.nsurlsessiond/Downloads/\(bundle)", isDirectory: true)
+        for name in names {
+            let candidates = [URL(fileURLWithPath: name), tempDir.appendingPathComponent((name as NSString).lastPathComponent)]
+            if let found = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) { return found }
+        }
+        return nil
     }
 
     // MARK: Background session events
@@ -397,6 +437,9 @@ final class DownloadQueue {
             }
         }
         if changed { save() }
+        // Signer was started (not resumed) while background downloads were running:
+        // take them back to full speed now instead of waiting for the next switch.
+        if UIApplication.shared.applicationState != .background { bringToForeground() }
     }
 
     // MARK: Persistence
