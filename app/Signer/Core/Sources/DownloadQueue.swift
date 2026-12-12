@@ -225,6 +225,9 @@ final class DownloadQueue {
     /// Signer's state: full speed when on screen, background session otherwise.
     private func launch(_ id: String) {
         guard let job = job(id) else { return }
+        // Fresh speed measurement: the last sample is from before the switch.
+        samples[id] = nil
+        speeds[id] = nil
         let offset = DownloadPaths.size(DownloadPaths.part(id))
         var request = URLRequest(url: job.downloadURL)
         if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
@@ -284,77 +287,79 @@ final class DownloadQueue {
     /// and didBecomeActive both firing).
     @ObservationIgnored private var takingOver: Set<String> = []
 
+    /// Takes running background downloads back to full speed. A background task
+    /// writes into a CFNetworkDownload temp file in Signer's Caches folder; its
+    /// bytes are copied into the partial file *before* the task is cancelled
+    /// (iOS takes the file away on cancel), then a full-speed Range request
+    /// continues from there. The file is the one iOS is writing to right now.
     private func adopt(_ running: [(String, URLSessionTask)]) {
-        for (id, task) in running where job(id)?.state == .downloading {
-            guard let download = task as? URLSessionDownloadTask,
-                  foregroundTasks[id] == nil, takingOver.insert(id).inserted else { continue }
-            let status = (task.response as? HTTPURLResponse)?.statusCode
-            backgroundDelegate.beginAdopting(id)
-            // Resume data names the exact temp file holding the bytes so far,
-            // and iOS keeps that file while the resume data exists.
-            download.cancel { [weak self] data in
-                Task { @MainActor in self?.finishAdopting(id, resumeData: data, status: status) }
-            }
-        }
-    }
-
-    private func finishAdopting(_ id: String, resumeData: Data?, status: Int?) {
-        takingOver.remove(id)
-        guard job(id)?.state == .downloading, foregroundTasks[id] == nil else { return }
         let fm = FileManager.default
-        if let resumeData, let temp = Self.tempFile(in: resumeData), let status, status == 200 || status == 206 {
+        guard let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+              let bundle = Bundle.main.bundleIdentifier else { return }
+        let tempDir = caches.appendingPathComponent("com.apple.nsurlsessiond/Downloads/\(bundle)", isDirectory: true)
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        var temps: [(url: URL, size: Int64, modified: Date)] = ((try? fm.contentsOfDirectory(
+            at: tempDir, includingPropertiesForKeys: Array(keys))) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("CFNetworkDownload") }
+            .compactMap { url in
+                let values = try? url.resourceValues(forKeys: keys)
+                return (url, Int64(values?.fileSize ?? 0), values?.contentModificationDate ?? .distantPast)
+            }
+        let downloading = running.filter { job($0.0)?.state == .downloading }
+
+        for (id, task) in downloading {
+            guard foregroundTasks[id] == nil, takingOver.insert(id).inserted else { continue }
+            defer { takingOver.remove(id) }
+            // Files written to in the last minute belong to running downloads;
+            // older ones are leftovers. With several downloads, the size closest
+            // to what the task reports wins.
+            let fresh = temps.filter { Date().timeIntervalSince($0.modified) < 60 && $0.size > 0 }
+            let received = task.countOfBytesReceived
+            let pick = downloading.count == 1
+                ? fresh.max { $0.modified < $1.modified }
+                : fresh.min { abs($0.size - received) < abs($1.size - received) }
+            guard let temp = pick else {
+                Self.note("No active temp file for a background download; leaving it in the background")
+                continue
+            }
+            temps.removeAll { $0.url == temp.url }
+
             let part = DownloadPaths.part(id)
+            let status = (task.response as? HTTPURLResponse)?.statusCode
+            // The background task asked for bytes from the end of the partial
+            // file. When the status isn't known (common after a suspension),
+            // sizes decide: partial + temp larger than the whole file means the
+            // server sent everything from the start.
+            let partSize = DownloadPaths.size(part)
+            let total = max(bytes[id]?.expected ?? 0, job(id)?.expectedBytes ?? 0)
+            let fromStart = status == 200 || (status == nil && partSize > 0 && total > 0 && partSize + temp.size > total + 1024)
             do {
-                if status == 200 || !fm.fileExists(atPath: part.path) {
+                if fromStart || !fm.fileExists(atPath: part.path) {
                     try? fm.removeItem(at: part)
                     fm.createFile(atPath: part.path, contents: nil)
                 }
                 let writer = try FileHandle(forWritingTo: part)
                 _ = try writer.seekToEnd()
-                let reader = try FileHandle(forReadingFrom: temp)
+                let reader = try FileHandle(forReadingFrom: temp.url)
                 while let chunk = try reader.read(upToCount: 8 << 20), !chunk.isEmpty {
                     try writer.write(contentsOf: chunk)
                 }
                 try reader.close()
                 try writer.close()
-                try? fm.removeItem(at: temp)
-                launch(id) // on screen → full speed, from the end of the partial file
-                return
             } catch {
-                LogStore.shared.append(level: .warn, target: "downloads", message: "Couldn't take over a background download: \(error.localizedDescription)")
+                Self.note("Couldn't copy a background download's bytes: \(error.localizedDescription)")
+                continue
             }
-        }
-        // Couldn't take it over: keep it going in the background from where it was.
-        if let resumeData {
-            let task = backgroundSession.downloadTask(withResumeData: resumeData)
-            task.taskDescription = id
-            task.resume()
-        } else {
-            launch(id)
+            backgroundDelegate.beginAdopting(id)
+            task.cancel()
+            Self.note("Back to full speed from \(DownloadPaths.size(part) / 1_048_576) MB (\(fromStart ? "from start" : "appended"))")
+            launch(id) // on screen → full speed, from the end of the partial file
         }
     }
 
-    /// The CFNetworkDownload temp file a background download's resume data points at.
-    private static func tempFile(in resumeData: Data) -> URL? {
-        guard let plist = try? PropertyListSerialization.propertyList(from: resumeData, format: nil) else { return nil }
-        var names: [String] = []
-        func scan(_ value: Any) {
-            switch value {
-            case let text as String where text.contains("CFNetworkDownload"): names.append(text)
-            case let dict as [String: Any]: dict.values.forEach(scan)
-            case let array as [Any]: array.forEach(scan)
-            default: break
-            }
-        }
-        scan(plist)
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
-              let bundle = Bundle.main.bundleIdentifier else { return nil }
-        let tempDir = caches.appendingPathComponent("com.apple.nsurlsessiond/Downloads/\(bundle)", isDirectory: true)
-        for name in names {
-            let candidates = [URL(fileURLWithPath: name), tempDir.appendingPathComponent((name as NSString).lastPathComponent)]
-            if let found = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) { return found }
-        }
-        return nil
+    private static func note(_ message: String) {
+        NSLog("[Signer downloads] %@", message)
+        LogStore.shared.append(level: .info, target: "downloads", message: message)
     }
 
     // MARK: Background session events
