@@ -139,6 +139,20 @@ struct AccountView: View {
 
                 AutoRefreshSection()
 
+                Section {
+                    NavigationLink {
+                        StorageView()
+                    } label: {
+                        LabeledContent {
+                            if let usage = StorageModel.shared.usage {
+                                Text(StorageModel.format(usage.total)).foregroundStyle(.secondary)
+                            }
+                        } label: {
+                            Label("Storage", systemImage: "internaldrive")
+                        }
+                    }
+                }
+
                 Section("About") {
                     switch model.coreState {
                     case .starting:

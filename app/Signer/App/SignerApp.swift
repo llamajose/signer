@@ -42,6 +42,7 @@ struct SignerApp: App {
                     if phase == .active {
                         ConnectionModel.shared.startLoopbackIfNeeded()
                         ConnectionModel.shared.refresh(force: true)
+                        StorageModel.shared.cleanAtLaunch()
                     }
                 }
         }

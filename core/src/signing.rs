@@ -2,8 +2,10 @@
 //!
 //! Layout for each signed app, under `<storage>/apps/<id>/`:
 //!   original.ipa       the IPA as imported (kept for refreshing)
-//!   Payload/<X>.app    the signed bundle (installed in the next step)
-//!   signed.ipa         the signed bundle re-zipped, for sharing
+//!   Payload/<X>.app    the signed bundle; removed after installing and
+//!                      unpacked again from signed.ipa when needed
+//!   signed.ipa         the signed bundle re-zipped, for sharing and reinstalling
+//!   embedded.mobileprovision  copy of the signed app's profile
 //!   icon.png           app icon, if one was found
 
 use std::fs::{self, File};
@@ -817,7 +819,50 @@ fn find_app_dir(payload: &Path) -> Result<PathBuf, CoreError> {
         .ok_or_else(|| CoreError::internal("The IPA has no .app inside Payload."))
 }
 
-async fn blocking<T: Send + 'static>(
+/// Removes an app's unpacked `Payload/` (most of its disk use) once
+/// `signed.ipa` holds the same bundle. Keeps a copy of the profile first.
+pub(crate) fn discard_unpacked(app_root: &Path) -> bool {
+    let payload = app_root.join("Payload");
+    if !payload.is_dir() || !app_root.join("signed.ipa").is_file() {
+        return false;
+    }
+    let profile = app_root.join("embedded.mobileprovision");
+    if !profile.is_file() {
+        if let Ok(app) = find_app_dir(&payload) {
+            let _ = fs::copy(app.join("embedded.mobileprovision"), &profile);
+        }
+    }
+    fs::remove_dir_all(&payload).is_ok()
+}
+
+/// The signed bundle to install, unpacking `signed.ipa` again if its
+/// `Payload/` was removed to save space.
+pub(crate) fn unpacked_app(app_root: &Path, app_dir_name: &str) -> Result<PathBuf, CoreError> {
+    let app_dir = app_root.join("Payload").join(app_dir_name);
+    if app_dir.is_dir() {
+        return Ok(app_dir);
+    }
+    let signed = app_root.join("signed.ipa");
+    if !signed.is_file() {
+        return Err(CoreError::internal("The signed app is missing. Sign it again."));
+    }
+    let _ = fs::remove_dir_all(app_root.join("Payload"));
+    extract(&signed, app_root)?;
+    if app_dir.is_dir() {
+        Ok(app_dir)
+    } else {
+        Err(CoreError::internal("The signed app is missing. Sign it again."))
+    }
+}
+
+/// Frees the unpacked copy of a library app (see `discard_unpacked`).
+/// False when there was nothing to remove or the core isn't running.
+#[uniffi::export]
+pub fn discard_unpacked_app(id: String) -> bool {
+    core().map(|c| discard_unpacked(&c.storage_dir.join("apps").join(id))).unwrap_or(false)
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
     tokio::task::spawn_blocking(f)
@@ -1001,6 +1046,7 @@ async fn sign_inner(
         let app_root = app_root.to_path_buf();
         blocking(move || package_ipa(&app_root, &app_root.join("signed.ipa"))).await?;
     }
+    let _ = fs::copy(signed_dir.join("embedded.mobileprovision"), app_root.join("embedded.mobileprovision"));
 
     let signed_info = read_plist(&signed_dir.join("Info.plist"))?;
     let expires_at = fs::read(signed_dir.join("embedded.mobileprovision"))
@@ -1248,6 +1294,36 @@ mod tests {
         println!("app: {}", app.display());
         println!("injected: {loaded:?}");
         assert!(!loaded.is_empty());
+    }
+
+    /// Removing the unpacked copy keeps the profile, and installing unpacks
+    /// signed.ipa again with the same files, permissions and symlinks.
+    #[test]
+    fn discard_and_unpack_again() {
+        let root = std::env::temp_dir().join(format!("signer-unpack-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let app = root.join("Payload/Demo.app");
+        fs::create_dir_all(app.join("Frameworks/A.framework/Versions/A")).unwrap();
+        fs::write(app.join("Demo"), b"binary").unwrap();
+        fs::set_permissions(app.join("Demo"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(app.join("embedded.mobileprovision"), b"profile").unwrap();
+        fs::write(app.join("Frameworks/A.framework/Versions/A/A"), b"lib").unwrap();
+        std::os::unix::fs::symlink("Versions/A/A", app.join("Frameworks/A.framework/A")).unwrap();
+
+        assert!(!discard_unpacked(&root), "no signed.ipa yet: must keep Payload");
+        package_ipa(&root, &root.join("signed.ipa")).unwrap();
+        assert!(discard_unpacked(&root));
+        assert!(!root.join("Payload").exists());
+        assert_eq!(fs::read(root.join("embedded.mobileprovision")).unwrap(), b"profile");
+
+        let again = unpacked_app(&root, "Demo.app").unwrap();
+        assert_eq!(fs::read(again.join("Demo")).unwrap(), b"binary");
+        assert_eq!(fs::metadata(again.join("Demo")).unwrap().permissions().mode() & 0o777, 0o755);
+        let link = again.join("Frameworks/A.framework/A");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&link).unwrap(), b"lib");
+        assert!(unpacked_app(&root, "Other.app").is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// Real-IPA check of extract → options → repackage (no signing).

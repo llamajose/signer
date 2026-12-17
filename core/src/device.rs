@@ -313,10 +313,14 @@ pub async fn install_signed_app(
     progress: Arc<dyn SignProgress>,
 ) -> Result<DeviceInfo, CoreError> {
     join(spawn(async move {
-        let app_dir = core()?.storage_dir.join("apps").join(&id).join("Payload").join(&app_dir_name);
-        if !app_dir.is_dir() {
-            return Err(CoreError::internal("The signed app is missing. Sign it again."));
+        let app_root = core()?.storage_dir.join("apps").join(&id);
+        if !app_root.join("Payload").join(&app_dir_name).is_dir() {
+            progress.update(0.0, "Unpacking".into());
         }
+        let app_dir = {
+            let (root, name) = (app_root.clone(), app_dir_name.clone());
+            crate::signing::blocking(move || crate::signing::unpacked_app(&root, &name)).await?
+        };
         let bytes = read_pairing(&pairing_path)?;
         progress.update(0.0, "Connecting".into());
         let (connection, info) = connect(&bytes).await?;
@@ -342,6 +346,9 @@ pub async fn install_signed_app(
         })?;
         progress.update(1.0, "Installed".into());
         tracing::info!("Installed {app_dir_name}");
+        // signed.ipa can recreate it; the unpacked copy was most of the app's disk use.
+        let root = app_root.clone();
+        let _ = crate::signing::blocking(move || Ok(crate::signing::discard_unpacked(&root))).await;
         Ok(info)
     })?)
     .await

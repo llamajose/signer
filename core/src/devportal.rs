@@ -231,9 +231,12 @@ fn local_profiles() -> Vec<PortalProfile> {
     let mut out: Vec<PortalProfile> = Vec::new();
     let Ok(apps) = fs::read_dir(core.storage_dir.join("apps")) else { return out };
     for app in apps.flatten() {
-        let Ok(payload) = fs::read_dir(app.path().join("Payload")) else { continue };
-        for bundle in payload.flatten() {
-            let path = bundle.path().join("embedded.mobileprovision");
+        // The copy next to the app survives its unpacked Payload being removed.
+        let mut paths = vec![app.path().join("embedded.mobileprovision")];
+        if let Ok(payload) = fs::read_dir(app.path().join("Payload")) {
+            paths.extend(payload.flatten().map(|b| b.path().join("embedded.mobileprovision")));
+        }
+        for path in paths {
             let Ok(bytes) = fs::read(&path) else { continue };
             let Some(e) = parse_profile_bytes(&bytes) else { continue };
             if out.iter().any(|p| p.uuid.is_some() && p.uuid == e.uuid) {

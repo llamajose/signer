@@ -31,6 +31,11 @@ final class SignModel {
     /// The edited app's custom icon, to show and re-use on the Customize screen.
     var presetIcon: UIImage?
 
+    /// The IPA open on the Customize screen, if any.
+    var openFile: URL? {
+        if case .ready(_, let file) = state { file } else { nil }
+    }
+
     var isBusy: Bool {
         switch state {
         case .inspecting, .signing: true
@@ -220,6 +225,13 @@ final class SignModel {
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
         let dest = inbox.appendingPathComponent(UUID().uuidString + ".ipa")
         try FileManager.default.copyItem(at: url, to: dest)
+        // iOS leaves a copy in Documents/Inbox (or tmp/<bundle>-Inbox) for files
+        // opened in Signer; that copy is ours to delete.
+        let path = StorageModel.norm(url.path)
+        let home = StorageModel.norm(NSHomeDirectory())
+        if path.hasPrefix(home + "/Documents/Inbox/") || path.hasPrefix(home + "/tmp/") && path.contains("-Inbox/") {
+            try? FileManager.default.removeItem(at: url)
+        }
         return dest
     }
 }
