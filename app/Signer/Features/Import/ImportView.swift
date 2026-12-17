@@ -202,6 +202,9 @@ private struct SignOptionsForm: View {
     @State private var tweakError: String?
     @State private var browsingRepos = false
     @State private var tweakNotes: [String] = []
+    @State private var pickingAppId = false
+    /// The app whose ID was picked, and why it may not work.
+    @State private var appIdChoice: AppIdChoice?
     @State private var appliedDefaults = false
     @State private var certificates = CertificateStore.shared
     @State private var network = NetworkStatus.shared
@@ -301,6 +304,9 @@ private struct SignOptionsForm: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             if let data = try? Data(contentsOf: url), let image = UIImage(data: data) { setIcon(image) }
         }
+        .sheet(isPresented: $pickingAppId) {
+            AppIdPicker(team: teamId) { use($0) }
+        }
         .sheet(isPresented: $browsingRepos) {
             TweakRepoBrowser(bundleId: info.bundleId) { result in
                 tweakError = nil
@@ -381,6 +387,18 @@ private struct SignOptionsForm: View {
             LabeledField("Name prefix", text: $custom.prefix, placeholder: "e.g. ✦ ")
             LabeledField("Name suffix", text: $custom.suffix, placeholder: "e.g. +")
             LabeledField("Bundle ID", text: $custom.customBundleId, placeholder: info.bundleId, monospaced: true)
+            if let suggestion = renamedLibraryApp, appIdChoice == nil {
+                Button {
+                    use(AppIdChoice(library: suggestion))
+                } label: {
+                    Label("Update your \(suggestion.name) (\(suggestion.bundleId))", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            Button {
+                pickingAppId = true
+            } label: {
+                Label("Use the ID of an App You Have…", systemImage: "square.on.square")
+            }
             LabeledField("Version", text: $custom.customVersion, placeholder: info.version ?? "1.0", keyboard: .decimalPad)
             LabeledField("Build", text: $custom.customBuild, placeholder: "Original", keyboard: .numbersAndPunctuation)
             if custom.certificateId == nil {
@@ -392,7 +410,13 @@ private struct SignOptionsForm: View {
         } header: {
             Text("Identity")
         } footer: {
-            if custom.certificateId != nil {
+            if let choice = appIdChoice, custom.customBundleId.trimmed == choice.bundleId {
+                if let warning = choice.warning {
+                    Text(warning).foregroundStyle(.orange)
+                } else {
+                    Text("Signs with \(choice.name)'s ID (\(choice.bundleId)), so it installs over it as an update and keeps its data.")
+                }
+            } else if custom.certificateId != nil {
                 Text("With a certificate the app keeps \(exactPreview), unless its profile is for one specific App ID; then it takes that ID.")
             } else {
             switch custom.bundleIdMode {
@@ -405,6 +429,23 @@ private struct SignOptionsForm: View {
             }
             }
         }
+    }
+
+    /// A library app with this app's name but a different original bundle ID:
+    /// probably the same app after its developer changed the ID.
+    private var renamedLibraryApp: LibraryApp? {
+        guard custom.customBundleId.trimmed.isEmpty else { return nil }
+        return library.apps.first {
+            $0.name.caseInsensitiveCompare(info.name) == .orderedSame
+                && $0.originalBundleId.caseInsensitiveCompare(info.bundleId) != .orderedSame
+                && $0.bundleId.caseInsensitiveCompare(info.bundleId) != .orderedSame
+        }
+    }
+
+    private func use(_ choice: AppIdChoice) {
+        custom.customBundleId = choice.bundleId
+        if custom.certificateId == nil { custom.bundleIdMode = choice.mode }
+        appIdChoice = choice
     }
 
     private var exactPreview: String {

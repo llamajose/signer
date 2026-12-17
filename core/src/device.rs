@@ -247,6 +247,63 @@ pub async fn check_device(pairing_path: String) -> Result<DeviceInfo, CoreError>
     .await
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct InstalledApp {
+    pub bundle_id: String,
+    pub name: String,
+    pub version: Option<String>,
+    /// `TEAMID.<app id>` from the app's entitlements, if it has one.
+    pub app_identifier: Option<String>,
+    /// Signed by a developer (sideloaded), not the App Store or Apple.
+    pub sideloaded: bool,
+}
+
+/// Apps installed on this device (user apps only), for matching bundle IDs.
+#[uniffi::export]
+pub async fn list_installed_apps(pairing_path: String) -> Result<Vec<InstalledApp>, CoreError> {
+    use idevice::IdeviceService;
+    use idevice::installation_proxy::InstallationProxyClient;
+    join(spawn(async move {
+        let bytes = read_pairing(&pairing_path)?;
+        let (connection, _) = connect(&bytes).await?;
+        let apps = match connection {
+            Connection::Lockdown(provider) => {
+                let mut client = with_timeout("installation proxy", InstallationProxyClient::connect(&provider)).await?;
+                with_timeout("app list", client.get_apps(Some("User"), None)).await?
+            }
+            Connection::Tunnel { mut adapter, mut handshake } => {
+                let mut client =
+                    with_timeout("installation proxy", InstallationProxyClient::connect_rsd(&mut adapter, &mut handshake)).await?;
+                with_timeout("app list", client.get_apps(Some("User"), None)).await?
+            }
+        };
+        let mut list: Vec<InstalledApp> = apps
+            .into_iter()
+            .filter_map(|(bundle_id, value)| {
+                let dict = value.into_dictionary()?;
+                let text = |k: &str| dict.get(k).and_then(Value::as_string).map(str::to_string);
+                let signer = text("SignerIdentity").unwrap_or_default();
+                let app_identifier = dict
+                    .get("Entitlements")
+                    .and_then(Value::as_dictionary)
+                    .and_then(|e| e.get("application-identifier"))
+                    .and_then(Value::as_string)
+                    .map(str::to_string);
+                Some(InstalledApp {
+                    name: text("CFBundleDisplayName").or_else(|| text("CFBundleName")).unwrap_or_else(|| bundle_id.clone()),
+                    version: text("CFBundleShortVersionString"),
+                    sideloaded: !signer.is_empty() && !signer.contains("Apple iPhone OS Application Signing"),
+                    app_identifier,
+                    bundle_id,
+                })
+            })
+            .collect();
+        list.sort_by(|a, b| b.sideloaded.cmp(&a.sideloaded).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        Ok(list)
+    })?)
+    .await
+}
+
 /// Installs a signed app from `apps/<id>/Payload/<app_dir_name>` onto this device.
 #[uniffi::export]
 pub async fn install_signed_app(
