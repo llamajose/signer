@@ -1,7 +1,7 @@
 # Signer
 
 On-device iOS app signer. Signs and installs IPAs with your own Apple ID (free or paid),
-like iloader/Sideloadly, but running on the iPhone itself through LocalDevVPN + a pairing file.
+like iloader/Sideloadly, but running on the iPhone itself with a pairing file and a 10.7.0.1 loopback.
 
 > [!WARNING]
 > **This is a vibecoded project.** Most of the code was written with an AI assistant and has
@@ -17,6 +17,7 @@ like iloader/Sideloadly, but running on the iPhone itself through LocalDevVPN + 
 - Certificate check that warns when your signing certificate is revoked or expired
 - Shortcuts actions and Launch with JIT through StikDebug
 - Developer portal browser for App IDs, certificates, profiles and devices
+- No LocalDevVPN needed: built-in loopback through the free WireGuard app, plus on-device pairing on iOS 27
 
 ## Tweak injection
 

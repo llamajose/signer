@@ -22,9 +22,9 @@ final class ConnectionModel {
 
         var subtitle: String {
             switch self {
-            case .wireGuard: "Free WireGuard app + Signer's own loopback. Wi-Fi only, while Signer is open."
+            case .wireGuard: "Recommended. Free WireGuard app + Signer's own loopback. Wi-Fi only, while Signer is open."
             case .localDevVPN: "If you still have it installed. Works on cellular too."
-            case .proxyApp: "Shadowrocket, Quantumult X, Surge or Egern with a 10.7.0.1 route. Keeps your proxy on."
+            case .proxyApp: "Shadowrocket or Egern with a 10.7.0.1 route. Keeps your proxy on, but updates may remove it."
             }
         }
     }

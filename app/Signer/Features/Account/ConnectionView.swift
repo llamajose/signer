@@ -136,15 +136,32 @@ struct ConnectionView: View {
 
     @ViewBuilder private var proxySetup: some View {
         Section {
-            guide("Shadowrocket", steps: "Update to 2.2.91 or later. Settings › Other › turn on Include Route 10.7.0.1/32, then disconnect and reconnect.", snippet: nil)
-            guide("Quantumult X", steps: "Add this line under [general] in your config, then reconnect.", snippet: "reflected_routes = 10.7.0.1/32")
-            guide("Surge", steps: "Surge 5.23 or later with Enhanced Mode on. Install this as a module, then reconnect.",
-                  snippet: "#!name=Signer Loopback\n[General]\nipv6-vif = disabled\ntun-included-routes = %INSERT% 10.7.0.1/32\n\n[IP Rewrite]\n10.7.0.1 = reflect")
+            guide("Shadowrocket", steps: "2.2.91 or later. Settings › Other › turn on Include Route 10.7.0.1/32, then disconnect and reconnect.", snippet: nil)
             guide("Egern", steps: "Settings › Virtual Network › Hairpin Addresses › add 10.7.0.1, then reconnect.", snippet: nil)
         } header: {
             Text("Set Up Your Proxy App")
         } footer: {
-            Text("Each of these can send 10.7.0.1 back to the phone, so you don't need a second VPN. Turn off LocalDevVPN and WireGuard while using one; iOS runs one VPN at a time.")
+            Text("These send 10.7.0.1 back to the phone, so you don't need a second VPN. Stash is also reported to work. Turn off LocalDevVPN and WireGuard while using one; iOS runs one VPN at a time.")
+        }
+
+        Section {
+            Label {
+                Text("Apple pulled LocalDevVPN in December 2026 and proxy apps are dropping this feature. Turn off automatic updates (Settings › App Store › App Updates) and read the release notes before updating. If it stops working, switch to WireGuard (built-in): it doesn't depend on any proxy app.")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .font(.subheadline)
+        }
+
+        Section {
+            guide("Quantumult X", steps: "Only before 1.9.1. Add this under [general], then reconnect.", snippet: "reflected_routes = 10.7.0.1/32")
+            guide("Surge", steps: "Only before 6.2.0 (iOS), Enhanced Mode on. Install as a module, then reconnect.",
+                  snippet: "#!name=Signer Loopback\n[General]\nipv6-vif = disabled\ntun-included-routes = %INSERT% 10.7.0.1/32\n\n[IP Rewrite]\n10.7.0.1 = reflect")
+            guide("Loon", steps: "Only before 3.5.4. Same IP Rewrite reflect rule for 10.7.0.1 as a plugin.", snippet: nil)
+        } header: {
+            Text("Older Versions Only")
+        } footer: {
+            Text("These apps removed the loopback in December 2026 updates. If yours hasn't updated yet it still works, but App Store apps can't be rolled back once they do.")
         }
     }
 
