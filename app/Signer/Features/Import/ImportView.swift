@@ -629,7 +629,11 @@ private struct SignOptionsForm: View {
                 customization: saved, portal: portal, library: library)
             // Without Wi-Fi the install has to wait until Cellular Data is off.
             if case .done(let app) = signer.state, portal.hasPairingFile, NetworkStatus.shared.onWiFi {
-                await installer.install(app, library: library, portal: portal)
+                let installed = await installer.install(app, library: library, portal: portal)
+                // LiveContainer signs the apps it runs: give it the certificate right away.
+                if installed, LiveContainer.isLiveContainer(app) {
+                    try? await LiveContainer.sendCertificate(for: app, account: account, portal: portal)
+                }
             }
         }
     }
@@ -743,10 +747,32 @@ private struct SignedResultView: View {
     @Environment(InstallModel.self) private var installer
     @Environment(AppLibrary.self) private var library
     @Environment(AppModel.self) private var model
+    @Environment(AccountModel.self) private var account
+    @Environment(PortalModel.self) private var portal
+    @State private var certError: String?
     let app: LibraryApp
 
     var body: some View {
         Form {
+            if LiveContainer.isLiveContainer(app) {
+                Section {
+                    Button("Send Certificate to LiveContainer", systemImage: "key.fill") {
+                        Task {
+                            do { try await LiveContainer.sendCertificate(for: app, account: account, portal: portal) }
+                            catch { certError = PortalModel.message(for: error) ?? error.localizedDescription }
+                        }
+                    }
+                    .disabled(!app.installed)
+                } footer: {
+                    if let certError {
+                        Text(certError).foregroundStyle(.red)
+                    } else {
+                        Text(app.installed
+                             ? "LiveContainer needs your signing certificate to run the apps you add. This opens LiveContainer and saves it in its settings."
+                             : "Install LiveContainer first, then send it your signing certificate.")
+                    }
+                }
+            }
             Section {
                 HStack(spacing: 14) {
                     AppIconView(image: library.iconURL(for: app).flatMap { UIImage(contentsOfFile: $0.path) }, size: 60)

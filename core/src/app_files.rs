@@ -11,7 +11,12 @@ use idevice::house_arrest::HouseArrestClient;
 /// Apps that share their Documents (File Sharing) open directly; other apps
 /// signed with a development certificate open through their whole container.
 /// `connect` makes a fresh house_arrest connection for the second try.
-pub async fn put_in_documents<F, Fut>(connect: F, bundle_id: &str, files: &[(String, Vec<u8>)]) -> Result<(), String>
+pub async fn put_in_documents<F, Fut>(
+    connect: F,
+    bundle_id: &str,
+    files: &[(String, Vec<u8>)],
+    remove: &[String],
+) -> Result<(), String>
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<HouseArrestClient, String>>,
@@ -27,6 +32,10 @@ where
             }
         })?,
     };
+    // Stale files the app would read before the new one (missing ones are fine).
+    for path in remove {
+        let _ = afc.remove(format!("/Documents/{}", path.trim_matches('/'))).await;
+    }
     for (path, bytes) in files {
         let path = path.trim_matches('/');
         if let Some((folder, _)) = path.rsplit_once('/') {

@@ -48,7 +48,7 @@ pub use devportal::{
 pub use logging::{LogLevel, LogSink};
 pub use portal::{
     AppIdUsage, CertificateInfo, CertificateLimitHandler, PairingInfo, PortalCertificate,
-    SigningExport, app_id_usage, ensure_certificate, export_signing_bundle, read_pairing_file,
+    SigningExport, app_id_usage, certificate_p12, ensure_certificate, export_signing_bundle, read_pairing_file,
     register_device,
 };
 pub use signing::{

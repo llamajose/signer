@@ -227,6 +227,21 @@ pub async fn app_id_usage(team_id: String) -> Result<AppIdUsage, CoreError> {
 /// profile (.mobileprovision) for use in other sideloaders like KSign/ESign/
 /// Feather. Requires a paid Apple Developer Program team: Apple doesn't let
 /// free teams create wildcard App IDs.
+/// The Apple ID signing certificate and its private key as a .p12, for apps
+/// that sign by themselves (LiveContainer).
+#[uniffi::export]
+pub async fn certificate_p12(
+    team_id: String,
+    password: String,
+    handler: Arc<dyn CertificateLimitHandler>,
+) -> Result<Vec<u8>, CoreError> {
+    join(spawn(async move {
+        let identity = retrieve_identity(&team_id, handler).await?;
+        identity.as_p12(&password).await.map_err(CoreError::auth)
+    })?)
+    .await
+}
+
 #[uniffi::export]
 pub async fn export_signing_bundle(
     team_id: String,

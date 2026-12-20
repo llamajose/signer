@@ -104,7 +104,11 @@ struct AppsView: View {
                                     ShareLink(item: library.signedIPAURL(for: app)) {
                                         Label("Share Signed IPA", systemImage: "square.and.arrow.up")
                                     }
-                                    if LiveContainer.isInstalled {
+                                    if LiveContainer.isLiveContainer(app) {
+                                        Button("Send Certificate to LiveContainer", systemImage: "key.fill") {
+                                            Task { try? await LiveContainer.sendCertificate(for: app, account: account, portal: portal) }
+                                        }
+                                    } else if LiveContainer.isInstalled {
                                         ShareLink(item: library.folder(for: app).appendingPathComponent("original.ipa")) {
                                             Label("Open in LiveContainer", systemImage: "square.stack.3d.up")
                                         }

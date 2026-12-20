@@ -17,7 +17,7 @@ async fn main() {
         let payload = format!("signer test {bundle}").into_bytes();
         let path = "SignerTest/check.txt".to_string();
         let connect = || async { HouseArrestClient::connect(&provider).await.map_err(|e| e.to_string()) };
-        match signer_core::app_files::put_in_documents(connect, bundle, &[(path.clone(), payload.clone())]).await {
+        match signer_core::app_files::put_in_documents(connect, bundle, &[(path.clone(), payload.clone())], &[]).await {
             Err(e) => println!("{bundle}: write failed: {e}"),
             Ok(()) => {
                 let house = HouseArrestClient::connect(&provider).await.unwrap();

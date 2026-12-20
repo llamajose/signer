@@ -369,9 +369,15 @@ pub async fn install_signed_app(
 }
 
 /// Copies this device's pairing file into another app's Documents folder at
-/// each of `paths` (SideStore, StikDebug and others read it from there).
+/// each of `paths` (SideStore, StikDebug and others read it from there), after
+/// deleting `remove_paths` (older copies the app would read first).
 #[uniffi::export]
-pub async fn send_pairing_file(pairing_path: String, bundle_id: String, paths: Vec<String>) -> Result<(), CoreError> {
+pub async fn send_pairing_file(
+    pairing_path: String,
+    bundle_id: String,
+    paths: Vec<String>,
+    remove_paths: Vec<String>,
+) -> Result<(), CoreError> {
     join(spawn(async move {
         use idevice::IdeviceService as _;
         let bytes = read_pairing(&pairing_path)?;
@@ -381,7 +387,7 @@ pub async fn send_pairing_file(pairing_path: String, bundle_id: String, paths: V
         let result = match connection {
             Connection::Lockdown(provider) => {
                 let connect = || async { idevice::house_arrest::HouseArrestClient::connect(&provider).await.map_err(failed) };
-                crate::app_files::put_in_documents(connect, &bundle_id, &files).await
+                crate::app_files::put_in_documents(connect, &bundle_id, &files, &remove_paths).await
             }
             Connection::Tunnel { adapter, handshake } => {
                 let shared = tokio::sync::Mutex::new((adapter, handshake));
@@ -390,7 +396,7 @@ pub async fn send_pairing_file(pairing_path: String, bundle_id: String, paths: V
                     let (adapter, handshake) = &mut *guard;
                     idevice::house_arrest::HouseArrestClient::connect_rsd(adapter, handshake).await.map_err(failed)
                 };
-                crate::app_files::put_in_documents(connect, &bundle_id, &files).await
+                crate::app_files::put_in_documents(connect, &bundle_id, &files, &remove_paths).await
             }
         };
         result.map_err(CoreError::internal)?;

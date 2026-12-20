@@ -124,6 +124,12 @@ struct PairingFileView: View {
                             Button("Send") { send(app) }.buttonStyle(.bordered)
                         }
                     }
+                    if app.target.shareFallback, let share = portal.pairingFileForSharing() {
+                        ShareLink(item: share) {
+                            Label("Open in \(app.name)", systemImage: "square.and.arrow.up")
+                                .font(.subheadline)
+                        }
+                    }
                 }
             } else if loadingApps {
                 HStack(spacing: 10) { ProgressView(); Text("Looking for apps…").foregroundStyle(.secondary) }
@@ -139,7 +145,7 @@ struct PairingFileView: View {
             if portal.pairingKind == .remotePairing {
                 Text("This is a RemotePairing (JIT) file. SideStore needs a regular pairing file, like iloader's or one created here.")
             } else {
-                Text("Copies this pairing file into SideStore, StikDebug and other apps that need one. Signer also does this when it installs one of them.")
+                Text("Copies this pairing file into SideStore, StikDebug and other apps that need one. Signer also does this when it installs one of them. Then force-quit the app and open it again. If SideStore still asks for a pairing file, use Open in SideStore and pick SideStore in the share sheet.")
             }
         }
     }

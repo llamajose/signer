@@ -7,12 +7,22 @@ enum PairingApps {
     struct Target: Hashable {
         let name: String
         let paths: [String]
+        /// Older copies the app would read instead of the new one.
+        var remove: [String] = []
+        /// Older versions only take a pairing file opened in them (share sheet).
+        var shareFallback = false
     }
 
+    /// SideStore keeps PairingFile_Lockdown.plist / PairingFile_RemoteRP.plist
+    /// and only starts using them once it picked a protocol; on launch, recent
+    /// builds turn ALTPairingFile.mobiledevicepairing into the right one. So:
+    /// clear the two, write the legacy name, and let SideStore sort it out.
     static let targets: [Target] = [
-        Target(name: "SideStore", paths: ["ALTPairingFile.mobiledevicepairing", "PairingFile_RemoteRP.plist",
-                                          "PairingFile_Lockdown.plist"]),
-        Target(name: "LiveContainer", paths: ["SideStore/Documents/ALTPairingFile.mobiledevicepairing"]),
+        Target(name: "SideStore", paths: ["ALTPairingFile.mobiledevicepairing"],
+               remove: ["PairingFile_Lockdown.plist", "PairingFile_RemoteRP.plist"], shareFallback: true),
+        Target(name: "LiveContainer", paths: ["SideStore/Documents/ALTPairingFile.mobiledevicepairing"],
+               remove: ["SideStore/Documents/PairingFile_Lockdown.plist", "SideStore/Documents/PairingFile_RemoteRP.plist"],
+               shareFallback: true),
         Target(name: "Feather", paths: ["pairingFile.plist"]),
         Target(name: "StikDebug", paths: ["pairingFile.plist"]),
         Target(name: "StikTest", paths: ["stiktest_pairing.plist"]),
@@ -48,7 +58,7 @@ enum PairingApps {
 
     static func send(to bundleId: String, _ target: Target) async throws {
         try await sendPairingFile(pairingPath: try PortalModel.pairingFileURL.path,
-                                  bundleId: bundleId, paths: target.paths)
+                                  bundleId: bundleId, paths: target.paths, removePaths: target.remove)
         LogStore.shared.append(level: .info, target: "app", message: "Sent the pairing file to \(target.name)")
     }
 
