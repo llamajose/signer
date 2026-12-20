@@ -106,13 +106,13 @@ final class ConnectionModel {
         switch method {
         case .wireGuard:
             if loopback?.secondsSincePacket == nil {
-                return "Turn on SignerLoopback in the WireGuard app (on Wi-Fi), then try again. Set it up in Account › Connection."
+                return "Turn on SignerLoopback in the WireGuard app (on Wi-Fi), then try again. Set it up in the Settings tab › Connection."
             }
-            return "WireGuard is on but this iPhone didn't answer. Make sure you're on Wi-Fi, turn SignerLoopback off and on in WireGuard, then try again."
+            return "WireGuard is on but this \(Device.model) didn't answer. Make sure you're on Wi-Fi, turn SignerLoopback off and on in WireGuard, then try again."
         case .localDevVPN:
             return "LocalDevVPN isn't connected. Open LocalDevVPN, tap Connect, then try again."
         case .proxyApp:
-            return "Your proxy app isn't looping 10.7.0.1 back. Turn it on with the 10.7.0.1 route (Account › Connection), then try again."
+            return "Your proxy app isn't looping 10.7.0.1 back. Turn it on with the 10.7.0.1 route (Settings tab › Connection), then try again."
         }
     }
 

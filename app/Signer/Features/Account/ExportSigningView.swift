@@ -31,7 +31,7 @@ struct ExportSigningView: View {
                     met: portal.udid != nil,
                     title: "Pairing file imported",
                     detail: portal.udid.map { "This device (\($0)) gets added to the profile" }
-                        ?? "Import it on the Account tab")
+                        ?? "Import it on the Settings tab")
             }
 
             Section {

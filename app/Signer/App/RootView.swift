@@ -20,7 +20,7 @@ struct RootView: View {
                 .tabItem { Label("Import", systemImage: "square.and.arrow.down") }
                 .tag(AppModel.Tab.import)
             AccountView()
-                .tabItem { Label("Account", systemImage: "person.crop.circle") }
+                .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppModel.Tab.account)
             LogsView()
                 .tabItem { Label("Logs", systemImage: "list.bullet.rectangle") }

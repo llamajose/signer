@@ -57,7 +57,7 @@ final class RefreshModel {
         }
         let teamId = account.account?.teams.first?.teamId
         guard certificate != nil || teamId != nil else {
-            errors[app.id] = "Sign in on the Account tab first."
+            errors[app.id] = "Sign in to your Apple ID on the Settings tab first."
             return false
         }
         progress[app.id] = Progress(fraction: 0, stage: "Preparing")

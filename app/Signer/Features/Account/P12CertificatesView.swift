@@ -59,7 +59,7 @@ struct P12CertificatesView: View {
             Button("Import") { importPending() }
             Button("Cancel", role: .cancel) { pendingP12 = nil }
         } message: {
-            Text("The password is kept in this iPhone's Keychain.")
+            Text("The password is kept in this \(Device.model)'s Keychain.")
         }
         .alert("Couldn't Import", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}

@@ -14,7 +14,22 @@ final class AppModel {
     enum Tab: Hashable { case apps, sources, `import`, account, logs }
 
     private(set) var coreState: CoreState = .starting
-    var selectedTab: Tab = .apps
+    var selectedTab: Tab = {
+        #if DEBUG
+        // `-SignerTab settings` opens on that tab (screenshots, simulator checks).
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-SignerTab"), i + 1 < args.count {
+            switch args[i + 1] {
+            case "sources": return .sources
+            case "import": return .import
+            case "settings": return .account
+            case "logs": return .logs
+            default: break
+            }
+        }
+        #endif
+        return .apps
+    }()
 
     var isCoreReady: Bool {
         if case .ready = coreState { true } else { false }

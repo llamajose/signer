@@ -16,7 +16,7 @@ struct DevicesView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(device.name ?? "Unnamed device").font(.headline)
-                                if device.udid == signing.udid { Badge(text: "This iPhone", color: .green) }
+                                if device.udid == signing.udid { Badge(text: "This \(Device.model)", color: .green) }
                                 if let status = device.status, status.lowercased() != "c" && status.lowercased() != "enabled" {
                                     Badge(text: status, color: .orange)
                                 }

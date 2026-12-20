@@ -23,7 +23,7 @@ final class InstallModel {
         errors[app.id] = nil
         portal.refreshVPN()
         guard portal.hasPairingFile else {
-            errors[app.id] = "Import a pairing file on the Account tab first."
+            errors[app.id] = "Import a pairing file on the Settings tab first."
             return false
         }
         guard await ConnectionModel.shared.check() else {

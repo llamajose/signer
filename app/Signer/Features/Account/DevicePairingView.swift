@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Account › Create Pairing File on This iPhone (iOS 27+).
+/// Settings › Create Pairing File on This iPhone (iOS 27+).
 struct DevicePairingView: View {
     @Environment(PortalModel.self) private var portal
     @State private var pairing = DevicePairing.shared
@@ -32,7 +32,7 @@ struct DevicePairingView: View {
                     HStack(spacing: 12) {
                         ProgressView()
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(pairing.state == .connected ? "iPhone connected…" : "Waiting for Settings")
+                            Text(pairing.state == .connected ? "\(Device.model) connected…" : "Waiting for Settings")
                                 .font(.headline)
                             Text("Open Settings › Privacy & Security › Developer Mode and tap Pair with Signer. Signer keeps running in the background.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -65,11 +65,11 @@ struct DevicePairingView: View {
                 }
             } footer: {
                 if case .done = pairing.state {
-                    Text("Share it with StikDebug, LiveContainer or Feather if they need one. Anyone with this file can install apps on this iPhone, so keep it private.")
+                    Text("Share it with StikDebug, LiveContainer or Feather if they need one. Anyone with this file can install apps on this \(Device.model), so keep it private.")
                 }
             }
         }
-        .navigationTitle("Pair This iPhone")
+        .navigationTitle("Pair This \(Device.model)")
         .navigationBarTitleDisplayMode(.inline)
     }
 

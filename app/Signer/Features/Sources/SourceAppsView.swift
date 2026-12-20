@@ -94,7 +94,7 @@ struct SourceAppFilterMenu: View {
             Section("Show") {
                 Toggle("Updates Available", systemImage: "arrow.down.app", isOn: $filter.updatesOnly)
                 Toggle("Not in Library", systemImage: "square.dashed", isOn: $filter.notInLibrary)
-                Toggle("Works on This iPhone", systemImage: "iphone", isOn: $filter.compatibleOnly)
+                Toggle("Works on This \(Device.model)", systemImage: "iphone", isOn: $filter.compatibleOnly)
             }
             if showsSourcePicker, sources.urls.count > 1 {
                 Picker("Source", selection: $filter.source) {
@@ -154,7 +154,7 @@ struct SourceAppFilterChips: View {
                     Button { filter.notInLibrary = false } label: { chip("Not in Library", icon: "square.dashed") }
                 }
                 if filter.compatibleOnly {
-                    Button { filter.compatibleOnly = false } label: { chip("Works on This iPhone", icon: "iphone") }
+                    Button { filter.compatibleOnly = false } label: { chip("Works on This \(Device.model)", icon: "iphone") }
                 }
                 Text("\(count) app\(count == 1 ? "" : "s")")
                     .font(.caption).foregroundStyle(.secondary)

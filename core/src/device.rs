@@ -102,7 +102,7 @@ enum Connection {
 fn unreachable_error(detail: impl std::fmt::Display) -> CoreError {
     tracing::warn!("Device unreachable: {detail}");
     CoreError::internal(
-        "Can't reach this iPhone. Turn on your connection (Account › Connection: LocalDevVPN, the WireGuard loopback or a proxy app), make sure you're on Wi-Fi, then try again.",
+        "Can't reach this device. Turn on your connection (Settings tab › Connection: LocalDevVPN, the WireGuard loopback or a proxy app), make sure you're on Wi-Fi, then try again.",
     )
 }
 
@@ -229,7 +229,7 @@ async fn connect(bytes: &[u8]) -> Result<(Connection, DeviceInfo), CoreError> {
 }
 
 fn read_pairing(path: &str) -> Result<Vec<u8>, CoreError> {
-    std::fs::read(path).map_err(|_| CoreError::internal("Import a pairing file on the Account tab first."))
+    std::fs::read(path).map_err(|_| CoreError::internal("Import a pairing file on the Settings tab first."))
 }
 
 // ---------- exported API ----------

@@ -71,7 +71,7 @@ struct AppIdPicker: View {
 
                 Section {
                     if loading {
-                        HStack { ProgressView(); Text("Reading apps on this iPhone…").foregroundStyle(.secondary) }
+                        HStack { ProgressView(); Text("Reading apps on this \(Device.model)…").foregroundStyle(.secondary) }
                     } else if let loadError {
                         Text(loadError).font(.footnote).foregroundStyle(.red)
                         Button("Try Again") { Task { await load() } }
@@ -86,7 +86,7 @@ struct AppIdPicker: View {
                         }
                     }
                 } header: {
-                    Text("Sideloaded on This iPhone")
+                    Text("Sideloaded on This \(Device.model)")
                 } footer: {
                     Text("Picking an app signs this IPA with its bundle ID, so it installs over that app as an update and keeps its data.")
                 }
@@ -103,7 +103,7 @@ struct AppIdPicker: View {
 
     private func load() async {
         guard portal.hasPairingFile, let path = try? PortalModel.pairingFileURL.path else {
-            loadError = "Import or create a pairing file to see the apps on this iPhone."
+            loadError = "Import or create a pairing file to see the apps on this \(Device.model)."
             return
         }
         guard await ConnectionModel.shared.check() else {

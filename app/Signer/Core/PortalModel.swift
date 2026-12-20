@@ -166,7 +166,7 @@ final class PortalModel {
     func exportBundle(teamId: String, password: String) async {
         guard let udid else {
             lastError = pairingKind == .remotePairing
-                ? "Tap Test Connection first so Signer can read this iPhone's UDID from your JIT pairing file."
+                ? "Tap Test Connection first so Signer can read this \(Device.model)'s UDID from your JIT pairing file."
                 : "Import a pairing file first so this device can be added to the profile."
             return
         }

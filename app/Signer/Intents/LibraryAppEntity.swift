@@ -70,7 +70,7 @@ struct LaunchWithJITIntent: AppIntent {
         case .stikDebugMissing:
             throw SignerIntentError(message: "StikDebug isn't installed. Get it from the Sources tab in Signer.")
         case .notInstalled:
-            throw SignerIntentError(message: "\(library.name) isn't installed on this iPhone.")
+            throw SignerIntentError(message: "\(library.name) isn't installed on this \(Device.model).")
         }
     }
 }

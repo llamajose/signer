@@ -81,7 +81,7 @@ private struct ImportDropZone: View {
                         .foregroundStyle(.tint)
                         .symbolEffect(.bounce, value: targeted)
                     Text("Import an IPA").font(.title2.weight(.semibold))
-                    Text("Customize it, add tweaks, then sign and install it on this iPhone.")
+                    Text("Customize it, add tweaks, then sign and install it on this \(Device.model).")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -373,7 +373,7 @@ private struct SignOptionsForm: View {
                 if cert.profiles.isEmpty {
                     Text("This certificate has no profiles yet. Add them on Account → Certificates.").foregroundStyle(.red)
                 } else {
-                    Text("Signs on this iPhone with \(cert.name) and its \(cert.profiles.count) profile\(cert.profiles.count == 1 ? "" : "s"). Capabilities come from the profile.")
+                    Text("Signs on this \(Device.model) with \(cert.name) and its \(cert.profiles.count) profile\(cert.profiles.count == 1 ? "" : "s"). Capabilities come from the profile.")
                 }
             } else if certificates.certificates.isEmpty {
                 Text("To sign with a .p12 and .mobileprovision instead, import them on Account → Certificates.")
@@ -578,9 +578,9 @@ private struct SignOptionsForm: View {
             }
         } footer: {
             if teamId == nil && custom.certificateId == nil {
-                Text("Sign in on the Account tab first.")
+                Text("Sign in to your Apple ID on the Settings tab first.")
             } else if !portal.hasPairingFile {
-                Text("Import a pairing file on the Account tab to install straight to this iPhone.")
+                Text("Import a pairing file on the Settings tab to install straight to this \(Device.model).")
             } else if !portal.vpnConnected {
                 Text(ConnectionModel.shared.notReadyMessage)
             } else if custom.changedCount > 0 {
@@ -818,7 +818,7 @@ struct InstallSection: View {
                 }
                 .padding(.vertical, 4)
             } else if current.installed {
-                Label("Installed on this iPhone", systemImage: "checkmark.circle.fill")
+                Label("Installed on this \(Device.model)", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Button("Reinstall") { install() }
             } else {
@@ -845,7 +845,7 @@ struct InstallSection: View {
             } else if let error = installer.errors[app.id] {
                 Text(error).foregroundStyle(.red).textSelection(.enabled)
             } else if !portal.hasPairingFile {
-                Text("Import a pairing file on the Account tab to install on this iPhone.")
+                Text("Import a pairing file on the Settings tab to install on this \(Device.model).")
             }
         }
     }

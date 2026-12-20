@@ -1,12 +1,10 @@
 import SwiftUI
 
-import UniformTypeIdentifiers
-
+/// The Settings tab: Apple ID, this device, signing, apps, advanced, about.
 struct AccountView: View {
     @Environment(AppModel.self) private var model
     @Environment(AccountModel.self) private var account
     @Environment(PortalModel.self) private var portal
-    @State private var importingPairing = false
 
     private var teamId: String? { account.account?.teams.first?.teamId }
 
@@ -14,167 +12,27 @@ struct AccountView: View {
         NavigationStack {
             List {
                 if let info = account.account {
-                    SignedInSection(info: info)
+                    Section {
+                        NavigationLink {
+                            AppleIDView(info: info)
+                        } label: {
+                            AppleIDCard(info: info)
+                        }
+                    }
                 } else {
                     SignInSection()
                 }
 
-                Section {
-                    NavigationLink {
-                        AnisetteSettingsView()
-                    } label: {
-                        LabeledContent {
-                            Text(account.anisette.name(for: account.anisetteURL))
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Label("Anisette server", systemImage: "server.rack")
-                        }
-                    }
-                } footer: {
-                    Text("Generates the device data Apple requires for sign-in.")
-                }
-
-                Section {
-                    CertificateRow(teamId: teamId)
-                    CertificateStatusRow(teamId: teamId)
-                    Button {
-                        importingPairing = true
-                    } label: {
-                        LabeledContent {
-                            HStack(spacing: 6) {
-                                Text(pairingValue).foregroundStyle(.secondary)
-                                StatusDot(level: pairingLevel)
-                            }
-                        } label: {
-                            Label("Pairing file", systemImage: "link")
-                        }
-                    }
-                    .tint(.primary)
-                    if DevicePairing.supported {
-                        NavigationLink {
-                            DevicePairingView()
-                        } label: {
-                            Label("Create Pairing File on This iPhone", systemImage: "iphone.radiowaves.left.and.right")
-                        }
-                    }
-                    if let share = portal.pairingFileForSharing() {
-                        ShareLink(item: share) {
-                            Label("Share Pairing File", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    if let usage = portal.appIdUsage {
-                        VStack(alignment: .leading, spacing: 6) {
-                            LabeledContent {
-                                Text(Self.usageText(usage)).foregroundStyle(.secondary)
-                            } label: {
-                                Label("App IDs", systemImage: "number")
-                            }
-                            if let max = usage.maxQuantity, max > 0, let left = usage.availableQuantity {
-                                ProgressView(value: Double(Int64(max) - left), total: Double(max))
-                                    .tint(left <= 2 ? .orange : .accentColor)
-                            }
-                        }
-                    }
-                    NavigationLink {
-                        DevPortalView()
-                    } label: {
-                        Label("Developer Portal", systemImage: "list.bullet.rectangle.portrait")
-                    }
-                    .disabled(account.account == nil)
-                    NavigationLink {
-                        P12CertificatesView()
-                    } label: {
-                        LabeledContent {
-                            let count = CertificateStore.shared.certificates.count
-                            Text(count == 0 ? "None" : "\(count)").foregroundStyle(.secondary)
-                        } label: {
-                            Label("Certificates (.p12)", systemImage: "key.horizontal")
-                        }
-                    }
-                    NavigationLink {
-                        ExportSigningView()
-                    } label: {
-                        Label("Export p12 + Profile", systemImage: "archivebox")
-                    }
-                    .disabled(account.account == nil)
-                    NavigationLink {
-                        ConnectionView()
-                    } label: {
-                        LabeledContent {
-                            HStack(spacing: 6) {
-                                Text(portal.vpnConnected ? "Connected" : "Not connected").foregroundStyle(.secondary)
-                                StatusDot(level: portal.vpnConnected ? .good : .unknown)
-                            }
-                        } label: {
-                            Label("Connection", systemImage: "network")
-                        }
-                    }
-                    if portal.hasPairingFile {
-                        Button {
-                            Task { await portal.testConnection() }
-                        } label: {
-                            LabeledContent {
-                                if portal.isTestingConnection {
-                                    ProgressView()
-                                } else if let device = portal.device {
-                                    Text(device.transport).foregroundStyle(.green)
-                                }
-                            } label: {
-                                Label("Test Connection", systemImage: "bolt.horizontal")
-                            }
-                        }
-                        .disabled(portal.isTestingConnection)
-                    }
-                } header: {
-                    Text("Signing")
-                } footer: {
-                    if let error = portal.lastError ?? portal.connectionError {
-                        Text(error).foregroundStyle(.red).textSelection(.enabled)
-                    } else if let device = portal.device {
-                        Text("Reached \(device.name ?? "this iPhone")\(device.iosVersion.map { " (iOS \($0))" } ?? "") via \(device.transport).")
-                    } else {
-                        Text("Use iloader's pairing file, the RemotePairing (JIT) file from StikDebug/Madeira, or create one on this iPhone. Set up a Connection to install apps.")
-                    }
-                }
-
-                AutoRefreshSection()
-
-                Section {
-                    NavigationLink {
-                        StorageView()
-                    } label: {
-                        LabeledContent {
-                            if let usage = StorageModel.shared.usage {
-                                Text(StorageModel.format(usage.total)).foregroundStyle(.secondary)
-                            }
-                        } label: {
-                            Label("Storage", systemImage: "internaldrive")
-                        }
-                    }
-                }
-
-                Section("About") {
-                    switch model.coreState {
-                    case .starting:
-                        StatusRow(title: "Core", value: "Starting…", systemImage: "cpu")
-                    case .ready(let version):
-                        StatusRow(title: "Core", value: version, systemImage: "cpu")
-                    case .failed(let message):
-                        StatusRow(title: "Core", value: message, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
-                }
+                deviceSection
+                signingSection
+                AppsSection()
+                advancedSection
+                aboutSection
             }
-            .navigationTitle("Account")
-            .fileImporter(
-                isPresented: $importingPairing,
-                allowedContentTypes: Self.pairingTypes
-            ) { result in
-                if case .success(let url) = result { portal.importPairingFile(from: url) }
-            }
+            .navigationTitle("Settings")
             .onAppear { portal.refreshVPN() }
             .task {
-                // Keep the VPN status fresh while this screen is open.
+                // Keep the connection status fresh while this screen is open.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(3))
                     portal.refreshVPN()
@@ -185,26 +43,128 @@ struct AccountView: View {
             }
         }
     }
-}
 
-extension AccountView {
-    var pairingLevel: StatusLevel {
-        guard portal.pairingKind != nil else { return .unknown }
-        if portal.connectionError != nil { return .bad }
-        return portal.udid == nil ? .warning : .good
+    // MARK: Sections
+
+    private var deviceSection: some View {
+        Section {
+            NavigationLink {
+                ConnectionView()
+            } label: {
+                LabeledContent {
+                    status(portal.vpnConnected ? "Connected" : "Off", portal.vpnConnected ? .good : .unknown)
+                } label: {
+                    Label("Connection", systemImage: "network")
+                }
+            }
+            NavigationLink {
+                PairingFileView()
+            } label: {
+                LabeledContent {
+                    status(PairingFileView.summary(portal), PairingFileView.level(portal))
+                } label: {
+                    Label("Pairing File", systemImage: "link")
+                }
+            }
+        } header: {
+            Text("This \(Device.model)")
+        } footer: {
+            if let error = portal.connectionError {
+                Text(error).foregroundStyle(.red)
+            } else {
+                Text("Both are needed to install apps.")
+            }
+        }
     }
 
-    var pairingValue: String {
-        guard let kind = portal.pairingKind else { return "Import" }
-        if let udid = portal.udid { return "…" + udid.suffix(6) }
-        return kind == .remotePairing ? "JIT · test to read UDID" : "Imported"
+    private var signingSection: some View {
+        Section("Signing") {
+            CertificateRow(teamId: teamId)
+            if let usage = portal.appIdUsage {
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent {
+                        Text(Self.usageText(usage)).foregroundStyle(.secondary)
+                    } label: {
+                        Label("App IDs", systemImage: "number")
+                    }
+                    if let max = usage.maxQuantity, max > 0, let left = usage.availableQuantity {
+                        ProgressView(value: Double(Int64(max) - left), total: Double(max))
+                            .tint(left <= 2 ? .orange : .accentColor)
+                    }
+                }
+            }
+            NavigationLink {
+                P12CertificatesView()
+            } label: {
+                LabeledContent {
+                    let count = CertificateStore.shared.certificates.count
+                    Text(count == 0 ? "None" : "\(count)").foregroundStyle(.secondary)
+                } label: {
+                    Label("Certificates (.p12)", systemImage: "key.horizontal")
+                }
+            }
+            NavigationLink {
+                DevPortalView()
+            } label: {
+                Label("Developer Portal", systemImage: "list.bullet.rectangle.portrait")
+            }
+            .disabled(account.account == nil)
+        }
     }
 
-    static let pairingTypes: [UTType] = {
-        var types: [UTType] = [.propertyList, .xml, .data]
-        if let pairing = UTType(filenameExtension: "mobiledevicepairing") { types.insert(pairing, at: 0) }
-        return types
-    }()
+    private var advancedSection: some View {
+        Section("Advanced") {
+            NavigationLink {
+                AnisetteSettingsView()
+            } label: {
+                LabeledContent {
+                    Text(account.anisette.name(for: account.anisetteURL)).foregroundStyle(.secondary)
+                } label: {
+                    Label("Anisette Server", systemImage: "server.rack")
+                }
+            }
+            NavigationLink {
+                ExportSigningView()
+            } label: {
+                Label("Export p12 + Profile", systemImage: "archivebox")
+            }
+            .disabled(account.account == nil)
+        }
+    }
+
+    private var aboutSection: some View {
+        Section("About") {
+            LabeledContent {
+                Text(Self.appVersion).foregroundStyle(.secondary)
+            } label: {
+                Label("Version", systemImage: "info.circle")
+            }
+            LabeledContent {
+                switch model.coreState {
+                case .starting: Text("Starting…").foregroundStyle(.secondary)
+                case .ready(let version): Text(version).foregroundStyle(.secondary)
+                case .failed(let message): Text(message).foregroundStyle(.red)
+                }
+            } label: {
+                Label("Core", systemImage: "cpu")
+            }
+            Link(destination: URL(string: "https://github.com/llamajose/signer")!) {
+                Label("Source Code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            LabeledContent {
+                Text("MIT").foregroundStyle(.secondary)
+            } label: {
+                Label("License", systemImage: "doc.text")
+            }
+        }
+    }
+
+    private func status(_ text: String, _ level: StatusLevel) -> some View {
+        HStack(spacing: 6) {
+            Text(text).foregroundStyle(.secondary)
+            StatusDot(level: level)
+        }
+    }
 
     static func usageText(_ usage: AppIdUsage) -> String {
         if let max = usage.maxQuantity, let available = usage.availableQuantity {
@@ -212,44 +172,107 @@ extension AccountView {
         }
         return "\(usage.registered) registered"
     }
-}
 
-/// Apple's answer about the certificate (OCSP): valid, revoked, expired, gone.
-private struct CertificateStatusRow: View {
-    @State private var checker = CertificateChecker.shared
-    let teamId: String?
-
-    var body: some View {
-        Button {
-            Task { await checker.check(teamId: teamId) }
-        } label: {
-            LabeledContent {
-                if checker.isChecking {
-                    ProgressView()
-                } else if let status = checker.status {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(CertificateChecker.title(status.state))
-                            .foregroundStyle(CertificateChecker.color(status.state))
-                        if let checked = checker.lastChecked {
-                            Text("Checked " + checked.formatted(.relative(presentation: .named)))
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                } else {
-                    Text(teamId == nil ? "Sign in first" : "Check").foregroundStyle(.secondary)
-                }
-            } label: {
-                Label("Certificate status", systemImage: "checkmark.shield")
-            }
-        }
-        .tint(.primary)
-        .disabled(teamId == nil || checker.isChecking)
-        .task(id: teamId) { await checker.checkIfStale(teamId: teamId) }
+    static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }
 
+/// "iPhone" or "iPad", for text that names this device. Read from the
+/// hardware model so it works off the main actor too.
+enum Device {
+    static let model: String = {
+        var info = utsname()
+        uname(&info)
+        let machine = withUnsafeBytes(of: &info.machine) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        return machine.hasPrefix("iPad") || simulated.hasPrefix("iPad") ? "iPad" : "iPhone"
+    }()
+}
+
+// MARK: - Apple ID
+
+private struct AppleIDCard: View {
+    let info: AccountInfo
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AppleIDView.displayName(info)).font(.headline)
+                Text(info.email).font(.subheadline).foregroundStyle(.secondary)
+                if let team = info.teams.first {
+                    Text([team.name, team.kind].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct AppleIDView: View {
+    @Environment(AccountModel.self) private var account
+    @Environment(PortalModel.self) private var portal
+    @Environment(DevPortalModel.self) private var devPortal
+    @Environment(\.dismiss) private var dismiss
+    let info: AccountInfo
+
+    static func displayName(_ info: AccountInfo) -> String {
+        let name = [info.firstName, info.lastName].compactMap { $0 }.joined(separator: " ")
+        return name.isEmpty ? info.email : name
+    }
+
+    var body: some View {
+        List {
+            Section {
+                AppleIDCard(info: info)
+            }
+            Section("Teams") {
+                if info.teams.isEmpty {
+                    Text("No developer teams on this account").foregroundStyle(.secondary)
+                }
+                ForEach(info.teams, id: \.teamId) { team in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(team.name ?? "Unnamed team")
+                        Text([team.teamId, team.kind].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            Section {
+                Button("Sign Out", role: .destructive) {
+                    Task {
+                        await account.logout()
+                        portal.signedOut()
+                        CertificateChecker.shared.signedOut()
+                        devPortal.signedOut()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle("Apple ID")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Signing
+
+/// The Apple ID certificate: when it expires and what Apple says about it.
+/// Tap to create one, or to check it again.
 private struct CertificateRow: View {
     @Environment(PortalModel.self) private var portal
+    @State private var checker = CertificateChecker.shared
     let teamId: String?
 
     private var certificate: PortalModel.StoredCertificate? {
@@ -260,18 +283,26 @@ private struct CertificateRow: View {
     var body: some View {
         Button {
             guard let teamId else { return }
-            Task { await portal.setUpCertificate(teamId: teamId) }
+            Task {
+                if certificate == nil {
+                    await portal.setUpCertificate(teamId: teamId)
+                }
+                await checker.check(teamId: teamId)
+            }
         } label: {
             LabeledContent {
-                if portal.working == .certificate {
+                if portal.working == .certificate || checker.isChecking {
                     ProgressView()
                 } else if let certificate {
                     HStack(spacing: 6) {
-                        Text(certificate.expiresAt < .now
-                             ? "Expired"
-                             : "Until " + certificate.expiresAt.formatted(date: .abbreviated, time: .omitted))
-                            .foregroundStyle(.secondary)
-                        StatusDot(level: level(certificate.expiresAt))
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(statusText(certificate)).foregroundStyle(.secondary)
+                            if let checked = checker.lastChecked {
+                                Text("Checked " + checked.formatted(.relative(presentation: .named)))
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                        StatusDot(level: level(certificate))
                     }
                 } else {
                     HStack(spacing: 6) {
@@ -284,16 +315,32 @@ private struct CertificateRow: View {
             }
         }
         .tint(.primary)
-        .disabled(teamId == nil || portal.isWorking)
+        .disabled(teamId == nil || portal.isWorking || checker.isChecking)
+        .task(id: teamId) { await checker.checkIfStale(teamId: teamId) }
     }
 
-    private func level(_ expires: Date) -> StatusLevel {
-        let days = expires.timeIntervalSinceNow / 86_400
+    private func statusText(_ certificate: PortalModel.StoredCertificate) -> String {
+        if let state = checker.status?.state, state != .valid, state != .unknown {
+            return CertificateChecker.title(state)
+        }
+        if certificate.expiresAt < .now { return "Expired" }
+        return "Until " + certificate.expiresAt.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func level(_ certificate: PortalModel.StoredCertificate) -> StatusLevel {
+        switch checker.status?.state {
+        case .revoked, .expired: return .bad
+        case .missing: return .warning
+        default: break
+        }
+        let days = certificate.expiresAt.timeIntervalSinceNow / 86_400
         return days < 0 ? .bad : days < 7 ? .warning : .good
     }
 }
 
-private struct AutoRefreshSection: View {
+// MARK: - Apps
+
+private struct AppsSection: View {
     @State private var background = BackgroundRefresh.isEnabled
     @Environment(SourcesModel.self) private var sources
 
@@ -301,19 +348,30 @@ private struct AutoRefreshSection: View {
         @Bindable var sources = sources
         Section {
             Toggle(isOn: $background) {
-                Label("Background refresh", systemImage: "clock.arrow.circlepath")
-            }
-            Toggle(isOn: $sources.autoUpdateWiFiOnly) {
-                Label("Auto-update on Wi-Fi only", systemImage: "wifi")
+                Label("Background Refresh", systemImage: "clock.arrow.circlepath")
             }
             .onChange(of: background) { _, on in
                 BackgroundRefresh.isEnabled = on
                 if on { Notifier.requestPermission() }
             }
+            Toggle(isOn: $sources.autoUpdateWiFiOnly) {
+                Label("Auto-Update on Wi-Fi Only", systemImage: "wifi")
+            }
+            NavigationLink {
+                StorageView()
+            } label: {
+                LabeledContent {
+                    if let usage = StorageModel.shared.usage {
+                        Text(StorageModel.format(usage.total)).foregroundStyle(.secondary)
+                    }
+                } label: {
+                    Label("Storage", systemImage: "internaldrive")
+                }
+            }
         } header: {
-            Text("Auto-Refresh")
+            Text("Apps")
         } footer: {
-            Text("iOS runs background refresh when it decides to (often overnight while charging), refreshing apps that expire within 3 days and installing updates for apps set to Update Automatically (touch and hold an app on the Apps tab). Updates that can't finish there (no connection, very big apps) send a \"ready to install\" notification. For a dependable schedule, add Signer's **Refresh Apps** action to a daily Shortcuts automation (Shortcuts > Automation > Time of Day). Either way your connection has to be on (LocalDevVPN or a proxy app; the WireGuard loopback only works while Signer is running), and if Apple asks for 2FA you'll need to open Signer.")
+            Text("iOS runs background refresh when it chooses, usually overnight while charging: apps expiring within 3 days are refreshed and automatic updates installed. For a set time, add Signer's **Refresh Apps** action to a Shortcuts automation. Your connection has to be on either way.")
         }
     }
 }
@@ -365,7 +423,7 @@ private struct SignInSection: View {
                         .lineLimit(6)
                         .textSelection(.enabled)
                 }
-                Text("Your password is stored only in this device's Keychain and sent only to Apple. A secondary Apple ID is recommended.")
+                Text("Your password stays in this \(Device.model)'s Keychain and is only sent to Apple. A secondary Apple ID is recommended.")
             }
         }
         .disabled(account.isSigningIn)
@@ -378,74 +436,5 @@ private struct SignInSection: View {
         guard canSubmit else { return }
         focus = nil
         Task { await account.login(email: email, password: password) }
-    }
-}
-
-// MARK: - Signed in
-
-private struct SignedInSection: View {
-    @Environment(AccountModel.self) private var account
-    @Environment(PortalModel.self) private var portal
-    @Environment(DevPortalModel.self) private var devPortal
-    let info: AccountInfo
-
-    private var displayName: String {
-        let name = [info.firstName, info.lastName].compactMap { $0 }.joined(separator: " ")
-        return name.isEmpty ? info.email : name
-    }
-
-    var body: some View {
-        Section("Apple ID") {
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.tint)
-                VStack(alignment: .leading) {
-                    Text(displayName).font(.headline)
-                    Text(info.email).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-
-        Section("Teams") {
-            if info.teams.isEmpty {
-                Text("No developer teams on this account")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(info.teams, id: \.teamId) { team in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(team.name ?? "Unnamed team")
-                    Text([team.teamId, team.kind].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-
-        Section {
-            Button("Sign Out", role: .destructive) {
-                Task {
-                    await account.logout()
-                    portal.signedOut()
-                    CertificateChecker.shared.signedOut()
-                    devPortal.signedOut()
-                }
-            }
-        }
-    }
-}
-
-private struct StatusRow: View {
-    let title: String
-    let value: String
-    let systemImage: String
-
-    var body: some View {
-        LabeledContent {
-            Text(value).foregroundStyle(.secondary)
-        } label: {
-            Label(title, systemImage: systemImage)
-        }
     }
 }

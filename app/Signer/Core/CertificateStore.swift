@@ -98,7 +98,7 @@ final class CertificateStore {
                     deviceCount: Int(info.deviceCount), entitlementKeys: info.entitlementKeys))
                 added.append(info.name)
                 if info.includesDevice == false {
-                    problems.append("\(info.name) doesn't include this iPhone, so apps signed with it won't install here.")
+                    problems.append("\(info.name) doesn't include this \(Device.model), so apps signed with it won't install here.")
                 }
             } catch {
                 problems.append("\(url.lastPathComponent): \(PortalModel.message(for: error) ?? error.localizedDescription)")

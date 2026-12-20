@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Account › Connection: pick how Signer reaches this iPhone, set it up, test it.
+/// Settings › Connection: pick how Signer reaches this iPhone, set it up, test it.
 struct ConnectionView: View {
     @State private var connection = ConnectionModel.shared
     @State private var configURL: URL?
@@ -26,7 +26,7 @@ struct ConnectionView: View {
                     }
                 }
             } footer: {
-                Text("Signer installs apps by talking to this iPhone's own install service at 10.7.0.1. One of the methods below loops that address back to the phone.")
+                Text("Signer installs apps by talking to this \(Device.model)'s own install service at 10.7.0.1. One of the methods below loops that address back to the phone.")
             }
 
             Section("Method") {
@@ -69,7 +69,7 @@ struct ConnectionView: View {
     }
 
     private var statusDetail: String {
-        if connection.reachable == true { return "This iPhone answered on 10.7.0.1. Installing and refreshing will work." }
+        if connection.reachable == true { return "This \(Device.model) answered on 10.7.0.1. Installing and refreshing will work." }
         if connection.reachable == false { return connection.notReadyMessage }
         return connection.method.title
     }

@@ -29,7 +29,7 @@ struct SourceAppDetailView: View {
 
             if let latest = app.latest, !latest.supportsThisDevice {
                 Section {
-                    Label("Version \(latest.version) needs iOS \(latest.minOSVersion ?? "?")\(latest.maxOSVersion.map { "–\($0)" } ?? ""). This iPhone runs \(UIDeviceVersion.current).",
+                    Label("Version \(latest.version) needs iOS \(latest.minOSVersion ?? "?")\(latest.maxOSVersion.map { "–\($0)" } ?? ""). This \(Device.model) runs \(UIDeviceVersion.current).",
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }

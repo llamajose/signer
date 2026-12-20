@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Account › Storage: what Signer keeps on disk, clean-up, and apps by size.
+/// Settings › Storage: what Signer keeps on disk, clean-up, and apps by size.
 struct StorageView: View {
     @Environment(AppLibrary.self) private var library
     @State private var storage = StorageModel.shared
@@ -79,7 +79,7 @@ struct StorageView: View {
                 } header: {
                     Text("Apps")
                 } footer: {
-                    Text("Swipe left to remove an app from Signer. It stays on your iPhone until it expires, but Signer can't refresh it anymore.")
+                    Text("Swipe left to remove an app from Signer. It stays on your \(Device.model) until it expires, but Signer can't refresh it anymore.")
                 }
             }
         }
