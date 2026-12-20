@@ -168,6 +168,16 @@ struct SourceAppDetailView: View {
                 ?? installed.flatMap({ refresher.errors[$0.id] }) {
                 Text(error).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let latest = app.latest, LiveContainer.isInstalled {
+                Button {
+                    LiveContainer.install(from: latest.downloadURL)
+                } label: {
+                    Label("Install in LiveContainer", systemImage: "square.stack.3d.up")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .glassCard()
     }

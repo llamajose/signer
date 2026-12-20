@@ -14,6 +14,7 @@ like iloader/Sideloadly, but running on the iPhone itself with a pairing file an
 - Tweak injection (`.dylib`, `.deb`, `.framework`) with bundled ElleKit, plus a Cydia/Sileo repo browser
 - AltStore/SideStore sources with one-tap installs and auto-update; import your source list from Feather, KSign, ESign or any list of links
 - Share an IPA or source link to Signer from any app
+- One-tap SideStore and LiveContainer setup, sending the pairing file to SideStore, StikDebug and other apps, and opening IPAs in LiveContainer
 - Refresh apps before they expire, in the foreground or in the background
 - Certificate check that warns when your signing certificate is revoked or expired
 - Shortcuts actions and Launch with JIT through StikDebug
@@ -36,6 +37,7 @@ and rootless `.deb`) that shows an alert when it loads.
 - [ElleKit](https://github.com/evelyneee/ellekit) (BSD-3-Clause): bundled as `core/assets/libellekit.dylib`
   (built by `scripts/build-ellekit.sh`); license in `core/assets/ELLEKIT-LICENSE.txt`
 - [apple-codesign-quick](https://github.com/Dadoum/apple-crates) (LGPL-2.1-or-later): bundle code signing
+- [iloader](https://github.com/nab138/iloader) (MIT): the list of apps that read a pairing file and where (`app/Signer/Core/PairingApps.swift`)
 
 isideload and apple-codesign-quick are vendored under `vendor/` with small patches; see
 [`vendor/README.md`](vendor/README.md) for what changed. Their licenses are in each folder.

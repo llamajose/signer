@@ -24,6 +24,8 @@ mod repos;
 mod signing;
 #[doc(hidden)]
 pub mod ipa_install;
+#[doc(hidden)]
+pub mod app_files;
 mod storage;
 mod tweaks;
 
@@ -37,7 +39,7 @@ pub use loopback::{ConnectionProbe, LoopbackStatus, loopback_config, loopback_st
 pub use repos::{RepoIndex, RepoPackage, download_repo_package, fetch_repo, tweak_targets};
 pub use certsign::{CertificateSigning, ImportedCertificate, ProfileInfo, ProfileKind, read_mobileprovision, read_p12};
 pub use certstatus::{CertificateState, CertificateStatus, apple_id_certificate_status, certificate_status};
-pub use device::{DeviceInfo, PairingKind, check_device, install_signed_app};
+pub use device::{DeviceInfo, PairingKind, check_device, install_signed_app, send_pairing_file};
 pub use devportal::{
     PortalAppGroup, PortalAppId, PortalCertificateDetail, PortalDevice, PortalFeature, PortalProfile,
     PortalSnapshot, fetch_portal, portal_add_app_id, portal_add_device, portal_delete_app_id,

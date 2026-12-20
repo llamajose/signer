@@ -368,6 +368,38 @@ pub async fn install_signed_app(
     .await
 }
 
+/// Copies this device's pairing file into another app's Documents folder at
+/// each of `paths` (SideStore, StikDebug and others read it from there).
+#[uniffi::export]
+pub async fn send_pairing_file(pairing_path: String, bundle_id: String, paths: Vec<String>) -> Result<(), CoreError> {
+    join(spawn(async move {
+        use idevice::IdeviceService as _;
+        let bytes = read_pairing(&pairing_path)?;
+        let (connection, _) = connect(&bytes).await?;
+        let files: Vec<(String, Vec<u8>)> = paths.into_iter().map(|p| (p, bytes.clone())).collect();
+        let failed = |e: idevice::IdeviceError| format!("Couldn't reach the app file service: {e}");
+        let result = match connection {
+            Connection::Lockdown(provider) => {
+                let connect = || async { idevice::house_arrest::HouseArrestClient::connect(&provider).await.map_err(failed) };
+                crate::app_files::put_in_documents(connect, &bundle_id, &files).await
+            }
+            Connection::Tunnel { adapter, handshake } => {
+                let shared = tokio::sync::Mutex::new((adapter, handshake));
+                let connect = || async {
+                    let mut guard = shared.lock().await;
+                    let (adapter, handshake) = &mut *guard;
+                    idevice::house_arrest::HouseArrestClient::connect_rsd(adapter, handshake).await.map_err(failed)
+                };
+                crate::app_files::put_in_documents(connect, &bundle_id, &files).await
+            }
+        };
+        result.map_err(CoreError::internal)?;
+        tracing::info!("Sent the pairing file to {bundle_id}");
+        Ok(())
+    })?)
+    .await
+}
+
 /// Turns installd's error text into something actionable.
 fn install_message(full: &str) -> String {
     let lower = full.to_lowercase();

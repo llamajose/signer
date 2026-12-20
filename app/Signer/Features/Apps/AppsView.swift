@@ -104,6 +104,11 @@ struct AppsView: View {
                                     ShareLink(item: library.signedIPAURL(for: app)) {
                                         Label("Share Signed IPA", systemImage: "square.and.arrow.up")
                                     }
+                                    if LiveContainer.isInstalled {
+                                        ShareLink(item: library.folder(for: app).appendingPathComponent("original.ipa")) {
+                                            Label("Open in LiveContainer", systemImage: "square.stack.3d.up")
+                                        }
+                                    }
                                     Button("Remove", systemImage: "trash", role: .destructive) {
                                         library.remove(app)
                                     }

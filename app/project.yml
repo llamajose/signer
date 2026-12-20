@@ -33,6 +33,7 @@ targets:
         LSApplicationQueriesSchemes:
           - stikdebug
           - stikjit
+          - livecontainer
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         LSSupportsOpeningDocumentsInPlace: false

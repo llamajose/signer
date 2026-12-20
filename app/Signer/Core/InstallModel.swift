@@ -40,6 +40,10 @@ final class InstallModel {
                 progress: InstallProgressBridge(model: self, id: app.id))
             portal.remember(info)
             library.markInstalled(app.id)
+            // SideStore, StikDebug and others read the pairing file from their Documents.
+            if PairingApps.target(forAppNamed: app.name) != nil {
+                await PairingApps.sendAfterInstall(name: app.name, bundleId: app.bundleId)
+            }
             LogStore.shared.append(level: .info, target: "app", message: "Installed \(app.name)")
             return true
         } catch {

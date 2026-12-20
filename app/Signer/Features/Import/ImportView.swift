@@ -137,9 +137,11 @@ private struct ImportDropZone: View {
                     .glassCard()
                 }
 
+                StarterAppsCard()
+
                 VStack(alignment: .leading, spacing: 10) {
                     Tip(icon: "link", text: "Paste a direct .ipa link, or open signer://install?url=… links.")
-                    Tip(icon: "square.and.arrow.up", text: "Share an .ipa to Signer from Safari, Files or AirDrop.")
+                    Tip(icon: "square.and.arrow.up", text: "Share an .ipa or an .ipa link to Signer from Safari, Files, AirDrop or any app.")
                     Tip(icon: "puzzlepiece.extension", text: "Add .dylib or .deb tweaks on the next screen.")
                     Tip(icon: "arrow.clockwise", text: "Signed apps keep their settings for one-tap refresh.")
                 }
@@ -575,6 +577,12 @@ private struct SignOptionsForm: View {
                     .frame(maxWidth: .infinity)
                     .fontWeight(.semibold)
                     .disabled(teamId == nil && custom.certificateId == nil)
+                if let file, LiveContainer.isInstalled, signer.editing == nil {
+                    ShareLink(item: file) {
+                        Label("Open in LiveContainer Instead", systemImage: "square.stack.3d.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
             }
         } footer: {
             if teamId == nil && custom.certificateId == nil {
@@ -770,6 +778,15 @@ private struct SignedResultView: View {
             Section {
                 ShareLink(item: library.signedIPAURL(for: app)) {
                     Label("Share Signed IPA", systemImage: "square.and.arrow.up")
+                }
+                if LiveContainer.isInstalled {
+                    ShareLink(item: library.folder(for: app).appendingPathComponent("original.ipa")) {
+                        Label("Open in LiveContainer", systemImage: "square.stack.3d.up")
+                    }
+                }
+            } footer: {
+                if LiveContainer.isInstalled {
+                    Text("Open in LiveContainer: pick LiveContainer in the share sheet to run this app there without using an app slot.")
                 }
             }
 

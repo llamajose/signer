@@ -1265,7 +1265,7 @@ async fn sign_with_apple_id(
             }
         })?;
     if let Some(special) = special {
-        tracing::warn!("{special:?} detected: it may need a pairing file injected, which isn't supported yet");
+        tracing::info!("{special:?} detected: certificate added; the pairing file is sent after installing");
     }
 
     Ok(signed_dir)

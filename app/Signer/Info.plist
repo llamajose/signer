@@ -52,6 +52,7 @@
 	<array>
 		<string>stikdebug</string>
 		<string>stikjit</string>
+		<string>livecontainer</string>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>

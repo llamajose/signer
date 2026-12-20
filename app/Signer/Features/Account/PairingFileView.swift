@@ -5,6 +5,14 @@ import UniformTypeIdentifiers
 struct PairingFileView: View {
     @Environment(PortalModel.self) private var portal
     @State private var importing = false
+    @State private var apps: [PairingApps.Found]?
+    @State private var loadingApps = false
+    @State private var appsError: String?
+    @State private var sendState: [String: SendState] = [:]
+
+    enum SendState: Equatable {
+        case sending, sent, failed(String)
+    }
 
     var body: some View {
         List {
@@ -55,6 +63,10 @@ struct PairingFileView: View {
                 }
             }
 
+            if portal.hasPairingFile {
+                sendSection
+            }
+
             Section {
                 Button {
                     importing = true
@@ -79,9 +91,80 @@ struct PairingFileView: View {
             }
         }
         .navigationTitle("Pairing File")
+        .task(id: portal.hasPairingFile && portal.vpnConnected) { await loadApps() }
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.types) { result in
             if case .success(let url) = result { portal.importPairingFile(from: url) }
+        }
+    }
+
+    // MARK: Send to apps
+
+    private var sendSection: some View {
+        Section {
+            if let apps {
+                if apps.isEmpty {
+                    Text("None of the apps that use one are installed.").foregroundStyle(.secondary)
+                }
+                ForEach(apps) { app in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(app.name)
+                            if case .failed(let error) = sendState[app.bundleId] {
+                                Text(error).font(.caption).foregroundStyle(.red)
+                            } else {
+                                Text(app.bundleId).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        switch sendState[app.bundleId] {
+                        case .sending: ProgressView()
+                        case .sent: Label("Sent", systemImage: "checkmark").foregroundStyle(.green).labelStyle(.titleAndIcon)
+                        default:
+                            Button("Send") { send(app) }.buttonStyle(.bordered)
+                        }
+                    }
+                }
+            } else if loadingApps {
+                HStack(spacing: 10) { ProgressView(); Text("Looking for apps…").foregroundStyle(.secondary) }
+            } else if let appsError {
+                Text(appsError).font(.footnote).foregroundStyle(.secondary)
+            } else if !portal.vpnConnected {
+                Text("Turn on your connection to see which apps can use this file.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Send to Apps")
+        } footer: {
+            if portal.pairingKind == .remotePairing {
+                Text("This is a RemotePairing (JIT) file. SideStore needs a regular pairing file, like iloader's or one created here.")
+            } else {
+                Text("Copies this pairing file into SideStore, StikDebug and other apps that need one. Signer also does this when it installs one of them.")
+            }
+        }
+    }
+
+    private func loadApps() async {
+        guard portal.hasPairingFile, portal.vpnConnected, !loadingApps else { return }
+        loadingApps = true
+        defer { loadingApps = false }
+        do {
+            apps = try await PairingApps.installed()
+            appsError = nil
+        } catch {
+            appsError = PortalModel.message(for: error) ?? "Couldn't read the installed apps."
+        }
+    }
+
+    private func send(_ app: PairingApps.Found) {
+        sendState[app.bundleId] = .sending
+        Task {
+            do {
+                try await PairingApps.send(to: app.bundleId, app.target)
+                sendState[app.bundleId] = .sent
+            } catch {
+                sendState[app.bundleId] = .failed(PortalModel.message(for: error) ?? "Couldn't send it.")
+            }
         }
     }
 

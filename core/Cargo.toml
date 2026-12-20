@@ -34,7 +34,7 @@ rootcause = "0.12"
 plist = "1.8"
 # Same 0.1.x line isideload uses (unifies to one crate); extra features for the
 # LocalDevVPN loopback (tcp) and the RemotePairing tunnel (tunnel_tcp_stack).
-idevice = { version = "0.1.68", default-features = false, features = ["ring", "tcp", "tunnel_tcp_stack", "remote_pairing", "rsd", "afc", "installation_proxy"] }
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "tcp", "tunnel_tcp_stack", "remote_pairing", "rsd", "afc", "installation_proxy", "house_arrest"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
 # .deb tweak packages: ar + tar, compressed with gzip / xz / lzma / zstd (all pure Rust)
 tar = { version = "0.4", default-features = false }
@@ -49,4 +49,4 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["s
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
-idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "afc", "installation_proxy"] }
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "afc", "installation_proxy", "house_arrest"] }
