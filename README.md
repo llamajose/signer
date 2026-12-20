@@ -12,7 +12,8 @@ like iloader/Sideloadly, but running on the iPhone itself with a pairing file an
 - Sign and install IPAs on the iPhone itself, with an Apple ID (free or paid) or your own `.p12` + `.mobileprovision`
 - Customize before signing: name, icon, bundle ID, version, 120 Hz, increased memory, Info.plist edits
 - Tweak injection (`.dylib`, `.deb`, `.framework`) with bundled ElleKit, plus a Cydia/Sileo repo browser
-- AltStore/SideStore sources with one-tap installs and auto-update
+- AltStore/SideStore sources with one-tap installs and auto-update; import your source list from Feather, KSign, ESign or any list of links
+- Share an IPA or source link to Signer from any app
 - Refresh apps before they expire, in the foreground or in the background
 - Certificate check that warns when your signing certificate is revoked or expired
 - Shortcuts actions and Launch with JIT through StikDebug

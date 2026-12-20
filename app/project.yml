@@ -20,6 +20,7 @@ targets:
       - framework: Frameworks/SignerCore.xcframework
         embed: false
       - target: SignerWidgets
+      - target: SignerShare
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
     info:
@@ -88,6 +89,33 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.llamajose.signer.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: L8PS79M29L
+        SKIP_INSTALL: YES
+  SignerShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SignerShare
+    dependencies:
+      - sdk: UIKit.framework
+    info:
+      path: SignerShare/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Signer
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.llamajose.signer.share
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: L8PS79M29L

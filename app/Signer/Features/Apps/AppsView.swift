@@ -201,7 +201,7 @@ private struct SetupChecklist: View {
                 model.selectedTab = .account
             }
             Step(done: portal.hasPairingFile && portal.udid != nil, title: "Import a pairing file",
-                 detail: portal.hasPairingFile && portal.udid == nil ? "Tap Test Connection to finish" : "From iloader, StikDebug or Madeira",
+                 detail: portal.hasPairingFile && portal.udid == nil ? "Tap Test Connection to finish" : "From iloader or StikDebug, or create one",
                  action: "Import") {
                 model.selectedTab = .account
             }

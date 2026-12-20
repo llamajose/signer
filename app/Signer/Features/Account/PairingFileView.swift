@@ -75,7 +75,7 @@ struct PairingFileView: View {
                     }
                 }
             } footer: {
-                Text("Use iloader's pairing file, the RemotePairing (JIT) file from StikDebug or Madeira, or create one here. Anyone with it can install apps on this \(Device.model), so keep it private.")
+                Text("Use iloader's pairing file, a RemotePairing (JIT) file from StikDebug, or create one here. Anyone with it can install apps on this \(Device.model), so keep it private.")
             }
         }
         .navigationTitle("Pairing File")

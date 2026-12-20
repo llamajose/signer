@@ -15,6 +15,7 @@ struct SourcesView: View {
     @State private var newURL = ""
     @State private var isAdding = false
     @State private var addError: String?
+    @State private var importing = false
 
 
     var body: some View {
@@ -45,6 +46,15 @@ struct SourcesView: View {
                             NavigationLink(value: SourceRoute.source(url)) {
                                 SourceRow(url: url)
                             }
+                            .swipeActions(edge: .leading) {
+                                Button("Copy Link", systemImage: "doc.on.doc") { Self.copy([url]) }
+                                    .tint(.accentColor)
+                            }
+                            .contextMenu {
+                                Button("Copy Link", systemImage: "doc.on.doc") { Self.copy([url]) }
+                                ShareLink(item: url) { Label("Share Link", systemImage: "square.and.arrow.up") }
+                                Button("Remove Source", systemImage: "trash", role: .destructive) { sources.remove(url) }
+                            }
                         }
                         .onDelete { offsets in
                             for index in offsets { sources.remove(sources.urls[index]) }
@@ -60,7 +70,7 @@ struct SourcesView: View {
                         Text("Sources")
                     } footer: {
                         if sources.urls.isEmpty {
-                            Text("Tap + to add an AltStore or SideStore source.")
+                            Text("Tap + to add an AltStore or SideStore source, or ••• › Import Sources to bring them over from another signer.")
                         }
                     }
 
@@ -125,6 +135,18 @@ struct SourcesView: View {
                         adding = true
                     }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Import Sources…", systemImage: "square.and.arrow.down") { importing = true }
+                        Button("Copy All Links", systemImage: "doc.on.doc") { Self.copy(sources.urls) }
+                            .disabled(sources.urls.isEmpty)
+                        if !sources.urls.isEmpty {
+                            ShareLink(item: sources.urls.map(\.absoluteString).joined(separator: "\n")) {
+                                Label("Share All Links", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()
                 }
@@ -147,6 +169,7 @@ struct SourcesView: View {
             } message: {
                 Text(addError ?? sources.linkError ?? "")
             }
+            .sheet(isPresented: $importing) { ImportSourcesView() }
             .navigationDestination(for: SourceRoute.self) { route in
                 switch route {
                 case .source(let url): SourceDetailView(url: url)
@@ -166,6 +189,12 @@ struct SourcesView: View {
                 sources.openRequest = nil
             }
         }
+    }
+
+    /// One link per line: what Feather, KSign and ESign import.
+    static func copy(_ urls: [URL]) {
+        UIPasteboard.general.string = urls.map(\.absoluteString).joined(separator: "\n")
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     private func add(_ text: String) {
@@ -424,9 +453,8 @@ private struct SourceDetailView: View {
             }
 
             Section {
-                Button("Copy Source URL", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.url = url
-                }
+                Button("Copy Link", systemImage: "doc.on.doc") { SourcesView.copy([url]) }
+                ShareLink(item: url) { Label("Share Link", systemImage: "square.and.arrow.up") }
                 if let website = source?.website {
                     Link(destination: website) { Label("Website", systemImage: "safari") }
                 }

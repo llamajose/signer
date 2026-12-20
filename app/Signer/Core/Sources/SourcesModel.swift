@@ -277,6 +277,21 @@ final class SourcesModel {
         return url
     }
 
+    /// Downloads a source without adding it (Import Sources' check).
+    func check(_ url: URL) async -> Result<AltSource, Error> {
+        do { return .success(try await fetch(url)) } catch { return .failure(error) }
+    }
+
+    /// Adds sources that were already checked, in one save.
+    func add(checked: [(URL, AltSource)]) {
+        for (url, source) in checked where !urls.contains(url) {
+            urls.append(url)
+            sources[url] = source
+            errors[url] = nil
+        }
+        save()
+    }
+
     func remove(_ url: URL) {
         urls.removeAll { $0 == url }
         sources[url] = nil
