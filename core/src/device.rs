@@ -304,7 +304,9 @@ pub async fn list_installed_apps(pairing_path: String) -> Result<Vec<InstalledAp
     .await
 }
 
-/// Installs a signed app from `apps/<id>/Payload/<app_dir_name>` onto this device.
+/// Installs a signed app onto this device: uploads `apps/<id>/signed.ipa` as
+/// one file for installd to unzip, or the unpacked `Payload/<app_dir_name>`
+/// file by file for apps signed before signed.ipa existed.
 #[uniffi::export]
 pub async fn install_signed_app(
     id: String,
@@ -314,13 +316,14 @@ pub async fn install_signed_app(
 ) -> Result<DeviceInfo, CoreError> {
     join(spawn(async move {
         let app_root = core()?.storage_dir.join("apps").join(&id);
-        if !app_root.join("Payload").join(&app_dir_name).is_dir() {
-            progress.update(0.0, "Unpacking".into());
-        }
-        let app_dir = {
+        let ipa = app_root.join("signed.ipa");
+        let app_dir = if ipa.is_file() {
+            None
+        } else {
             let (root, name) = (app_root.clone(), app_dir_name.clone());
-            crate::signing::blocking(move || crate::signing::unpacked_app(&root, &name)).await?
+            Some(crate::signing::blocking(move || crate::signing::unpacked_app(&root, &name)).await?)
         };
+        let started = std::time::Instant::now();
         let bytes = read_pairing(&pairing_path)?;
         progress.update(0.0, "Connecting".into());
         let (connection, info) = connect(&bytes).await?;
@@ -331,21 +334,32 @@ pub async fn install_signed_app(
             let stage = if pct < 70 { "Uploading" } else { "Installing" };
             cb_progress.update((pct as f32 / 100.0).min(1.0), stage.into());
         };
-        let result = match connection {
-            Connection::Lockdown(provider) => {
-                isideload::sideload::install::install_app(&provider, &app_dir, report).await
+        let result: Result<String, String> = match (connection, &app_dir) {
+            (Connection::Lockdown(provider), None) => crate::ipa_install::install_ipa(&provider, &ipa, report)
+                .await
+                .map(|t| format!("upload {:.1}s, install {:.1}s", t.upload.as_secs_f64(), t.install.as_secs_f64())),
+            (Connection::Tunnel { mut adapter, mut handshake }, None) => {
+                crate::ipa_install::install_ipa_rsd(&mut adapter, &mut handshake, &ipa, report)
+                    .await
+                    .map(|t| format!("upload {:.1}s, install {:.1}s", t.upload.as_secs_f64(), t.install.as_secs_f64()))
             }
-            Connection::Tunnel { mut adapter, mut handshake } => {
-                isideload::sideload::install::install_app_rsd(&mut adapter, &mut handshake, &app_dir, report).await
+            (Connection::Lockdown(provider), Some(dir)) => isideload::sideload::install::install_app(&provider, dir, report)
+                .await
+                .map(|()| "unpacked folder".into())
+                .map_err(|e| e.to_string()),
+            (Connection::Tunnel { mut adapter, mut handshake }, Some(dir)) => {
+                isideload::sideload::install::install_app_rsd(&mut adapter, &mut handshake, dir, report)
+                    .await
+                    .map(|()| "unpacked folder".into())
+                    .map_err(|e| e.to_string())
             }
         };
-        result.map_err(|e| {
-            let full = e.to_string();
+        let detail = result.map_err(|full| {
             tracing::error!("{}", full.trim());
             CoreError::Internal { message: install_message(&full) }
         })?;
         progress.update(1.0, "Installed".into());
-        tracing::info!("Installed {app_dir_name}");
+        tracing::info!("Installed {app_dir_name} in {:.1}s ({detail})", started.elapsed().as_secs_f64());
         // signed.ipa can recreate it; the unpacked copy was most of the app's disk use.
         let root = app_root.clone();
         let _ = crate::signing::blocking(move || Ok(crate::signing::discard_unpacked(&root))).await;

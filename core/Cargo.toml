@@ -49,3 +49,4 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["s
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "afc", "installation_proxy"] }

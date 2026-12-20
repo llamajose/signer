@@ -765,7 +765,14 @@ fn extract(ipa: &Path, dest: &Path) -> Result<(), CoreError> {
     zip.extract(dest).map_err(|e| CoreError::internal(format!("Failed to extract IPA: {e}")))
 }
 
-fn zip_dir(zip: &mut zip::ZipWriter<File>, root: &Path, dir: &Path) -> zip::result::ZipResult<()> {
+enum ZipEntry {
+    Dir(String, u32),
+    Link(String, String),
+    File(String, PathBuf, u32, u64),
+}
+
+/// Everything under `dir`, parents before children, names relative to `root`.
+fn zip_entries(root: &Path, dir: &Path, out: &mut Vec<ZipEntry>) -> std::io::Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
@@ -774,30 +781,113 @@ fn zip_dir(zip: &mut zip::ZipWriter<File>, root: &Path, dir: &Path) -> zip::resu
         let meta = fs::symlink_metadata(&path)?;
         let mode = meta.permissions().mode();
         if meta.file_type().is_symlink() {
-            let target = fs::read_link(&path)?;
-            zip.add_symlink(name, target.to_string_lossy(), SimpleFileOptions::default())?;
+            out.push(ZipEntry::Link(name, fs::read_link(&path)?.to_string_lossy().to_string()));
         } else if meta.is_dir() {
-            zip.add_directory(format!("{name}/"), SimpleFileOptions::default().unix_permissions(mode))?;
-            zip_dir(zip, root, &path)?;
+            out.push(ZipEntry::Dir(format!("{name}/"), mode));
+            zip_entries(root, &path, out)?;
         } else {
-            let options = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
-                .unix_permissions(mode)
-                .large_file(meta.len() >= u32::MAX as u64);
-            zip.start_file(name, options)?;
-            std::io::copy(&mut File::open(&path)?, zip)?;
+            out.push(ZipEntry::File(name, path, mode, meta.len()));
         }
     }
     Ok(())
 }
 
+fn zip_file<W: std::io::Write + std::io::Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    (name, path, mode, len): (&str, &Path, u32, u64),
+    level: Option<i64>,
+) -> zip::result::ZipResult<()> {
+    let method = if level.is_some() { zip::CompressionMethod::Deflated } else { zip::CompressionMethod::Stored };
+    let options = SimpleFileOptions::default()
+        .compression_method(method)
+        .compression_level(level)
+        .unix_permissions(mode)
+        .large_file(len >= u32::MAX as u64);
+    zip.start_file(name, options)?;
+    std::io::copy(&mut File::open(path)?, zip)?;
+    Ok(())
+}
+
+/// Zips `Payload/` into `out`. Files are deflated on every core, each thread
+/// into its own part, and the parts are then merged without recompressing:
+/// same size as before, several times faster than one thread. (Storing
+/// uncompressed is faster still, but nearly triples the size to keep and to
+/// upload, which costs more than it saves.)
 fn package_ipa(app_root: &Path, out: &Path) -> Result<(), CoreError> {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(8);
+    package_ipa_with(app_root, out, Some(6), threads)
+}
+
+/// `level: None` stores files uncompressed.
+pub(crate) fn package_ipa_with(app_root: &Path, out: &Path, level: Option<i64>, threads: usize) -> Result<(), CoreError> {
     let write = || -> zip::result::ZipResult<()> {
+        let mut entries = Vec::new();
+        zip_entries(app_root, &app_root.join("Payload"), &mut entries)?;
         let mut zip = zip::ZipWriter::new(File::create(out)?);
         zip.add_directory("Payload/", SimpleFileOptions::default())?;
-        zip_dir(&mut zip, app_root, &app_root.join("Payload"))?;
-        zip.finish()?;
-        Ok(())
+        let mut files = Vec::new();
+        for entry in &entries {
+            match entry {
+                ZipEntry::Dir(name, mode) => {
+                    zip.add_directory(name.as_str(), SimpleFileOptions::default().unix_permissions(*mode))?
+                }
+                ZipEntry::Link(name, target) => zip.add_symlink(name.as_str(), target.as_str(), SimpleFileOptions::default())?,
+                ZipEntry::File(name, path, mode, len) => files.push((name.as_str(), path.as_path(), *mode, *len)),
+            }
+        }
+        let total: u64 = files.iter().map(|f| f.3).sum();
+        if threads <= 1 || files.len() < 2 || total < 8 * 1024 * 1024 {
+            for file in files {
+                zip_file(&mut zip, file, level)?;
+            }
+            zip.finish()?;
+            return Ok(());
+        }
+
+        // Biggest files first, each to the least-loaded group.
+        let mut order: Vec<usize> = (0..files.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(files[i].3));
+        let mut groups: Vec<(u64, Vec<usize>)> = vec![(0, Vec::new()); threads];
+        for i in order {
+            let group = groups.iter_mut().min_by_key(|g| g.0).expect("threads > 1");
+            group.0 += files[i].3;
+            group.1.push(i);
+        }
+        let parts: Vec<PathBuf> = (0..threads).map(|n| out.with_extension(format!("part{n}"))).collect();
+        let results: Vec<zip::result::ZipResult<()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = groups
+                .iter()
+                .zip(&parts)
+                .map(|((_, indices), part)| {
+                    let files = &files;
+                    scope.spawn(move || -> zip::result::ZipResult<()> {
+                        let mut writer = zip::ZipWriter::new(File::create(part)?);
+                        let mut indices = indices.clone();
+                        indices.sort_unstable(); // keep the bundle's order within a part
+                        for i in indices {
+                            zip_file(&mut writer, files[i], level)?;
+                        }
+                        writer.finish()?;
+                        Ok(())
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err(std::io::Error::other("packaging thread panicked").into())))
+                .collect()
+        });
+        let merged = results.into_iter().collect::<zip::result::ZipResult<()>>().and_then(|()| {
+            for part in &parts {
+                zip.merge_archive(zip::ZipArchive::new(File::open(part)?)?)?;
+            }
+            zip.finish()?;
+            Ok(())
+        });
+        for part in &parts {
+            let _ = fs::remove_file(part);
+        }
+        merged
     };
     write().map_err(|e| CoreError::internal(format!("Failed to package signed IPA: {e}")))
 }
@@ -983,6 +1073,7 @@ async fn sign_inner(
     cert_handler: Arc<dyn CertificateLimitHandler>,
 ) -> Result<SignedApp, CoreError> {
     progress.update(0.0, "Preparing".into());
+    let started = std::time::Instant::now();
     {
         let app_root = app_root.to_path_buf();
         let ipa = PathBuf::from(ipa_path);
@@ -997,6 +1088,7 @@ async fn sign_inner(
     }
 
     let app_dir = find_app_dir(&app_root.join("Payload"))?;
+    let unpacked_at = started.elapsed();
     let original_info = read_plist(&app_dir.join("Info.plist"))?;
     let original_bundle_id = string(&original_info, "CFBundleIdentifier").unwrap_or_default();
     apply_options(&app_dir, options)?;
@@ -1042,6 +1134,7 @@ async fn sign_inner(
     };
 
     progress.update(0.88, "Packaging".into());
+    let signed_at = started.elapsed();
     {
         let app_root = app_root.to_path_buf();
         blocking(move || package_ipa(&app_root, &app_root.join("signed.ipa"))).await?;
@@ -1066,7 +1159,16 @@ async fn sign_inner(
         warnings,
     };
     progress.update(1.0, "Done".into());
-    tracing::info!("Signed {} as {}", app.name, app.bundle_id);
+    let total = started.elapsed();
+    tracing::info!(
+        "Signed {} as {} in {:.1}s (unpack {:.1}s, sign {:.1}s, package {:.1}s)",
+        app.name,
+        app.bundle_id,
+        total.as_secs_f64(),
+        unpacked_at.as_secs_f64(),
+        (signed_at - unpacked_at).as_secs_f64(),
+        (total - signed_at).as_secs_f64()
+    );
     Ok(app)
 }
 
@@ -1310,8 +1412,9 @@ mod tests {
         fs::write(app.join("Frameworks/A.framework/Versions/A/A"), b"lib").unwrap();
         std::os::unix::fs::symlink("Versions/A/A", app.join("Frameworks/A.framework/A")).unwrap();
 
+        fs::write(app.join("big.bin"), vec![7u8; 9 * 1024 * 1024]).unwrap(); // over the threaded-packaging floor
         assert!(!discard_unpacked(&root), "no signed.ipa yet: must keep Payload");
-        package_ipa(&root, &root.join("signed.ipa")).unwrap();
+        package_ipa_with(&root, &root.join("signed.ipa"), Some(6), 4).unwrap();
         assert!(discard_unpacked(&root));
         assert!(!root.join("Payload").exists());
         assert_eq!(fs::read(root.join("embedded.mobileprovision")).unwrap(), b"profile");
@@ -1322,6 +1425,7 @@ mod tests {
         let link = again.join("Frameworks/A.framework/A");
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&link).unwrap(), b"lib");
+        assert_eq!(fs::read(again.join("big.bin")).unwrap().len(), 9 * 1024 * 1024);
         assert!(unpacked_app(&root, "Other.app").is_err());
         let _ = fs::remove_dir_all(&root);
     }

@@ -22,6 +22,8 @@ mod loopback;
 mod pairing_host;
 mod repos;
 mod signing;
+#[doc(hidden)]
+pub mod ipa_install;
 mod storage;
 mod tweaks;
 
@@ -51,6 +53,15 @@ pub use signing::{
     IconImage, IpaInfo, PlistEdit, PlistValue, SignOptions, SignProgress, SignedApp, inspect_ipa, refresh_app, sign_ipa,
 };
 pub use storage::SecureStore;
+
+/// For examples/install_bench.rs only.
+#[doc(hidden)]
+pub mod ipa_install_bench {
+    pub fn package(app_root: &std::path::Path, out: &std::path::Path, level: Option<i64>, threads: usize)
+        -> Result<(), crate::CoreError> {
+        crate::signing::package_ipa_with(app_root, out, level, threads)
+    }
+}
 
 uniffi::setup_scaffolding!();
 
