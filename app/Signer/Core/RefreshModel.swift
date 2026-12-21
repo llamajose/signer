@@ -72,7 +72,11 @@ final class RefreshModel {
             progress[app.id] = nil
         } catch {
             progress[app.id] = nil
-            errors[app.id] = PortalModel.message(for: error) ?? "Refresh cancelled."
+            let message = PortalModel.message(for: error) ?? "Refresh cancelled."
+            errors[app.id] = message
+            LastFailure.record(LastFailure(
+                stage: "refresh", appName: app.name, bundleId: app.bundleId, sizeBytes: nil, extensions: nil,
+                signing: certificate == nil ? "Apple ID" : ".p12", error: message, date: .now))
             return false
         }
 

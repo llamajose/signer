@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Signer doesn't work
+title: "Bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. In Signer, go to **Settings › Report a Problem**, tap **Share Diagnostics**, and attach the file below. It has your Apple ID email, name, team ID and keys removed.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you were doing, what you expected, and what went wrong.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Signer version
+      placeholder: "0.3.0 (1)"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and iOS version
+      placeholder: "iPhone 18 Pro Max, iOS 27.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection method
+      options:
+        - WireGuard (built-in)
+        - LocalDevVPN
+        - Proxy app
+        - Not set up
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Drag the Signer-diagnostics file here.
+  - type: checkboxes
+    id: piracy
+    attributes:
+      label: Rules
+      options:
+        - label: This isn't about a pirated or cracked app.
+          required: true

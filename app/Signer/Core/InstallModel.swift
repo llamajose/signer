@@ -47,7 +47,13 @@ final class InstallModel {
             LogStore.shared.append(level: .info, target: "app", message: "Installed \(app.name)")
             return true
         } catch {
-            errors[app.id] = PortalModel.message(for: error) ?? "Install cancelled."
+            let message = PortalModel.message(for: error) ?? "Install cancelled."
+            errors[app.id] = message
+            let size = (try? library.signedIPAURL(for: app).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+            LastFailure.record(LastFailure(
+                stage: "install", appName: app.name, bundleId: app.bundleId, sizeBytes: size.map(Int64.init),
+                extensions: nil, signing: app.customization?.certificateId == nil ? "Apple ID" : ".p12",
+                error: message, date: .now))
             return false
         }
     }

@@ -148,6 +148,11 @@ struct AccountView: View {
             } label: {
                 Label("Core", systemImage: "cpu")
             }
+            NavigationLink {
+                ReportProblemView()
+            } label: {
+                Label("Report a Problem", systemImage: "ladybug")
+            }
             Link(destination: URL(string: "https://github.com/llamajose/signer")!) {
                 Label("Source Code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
             }

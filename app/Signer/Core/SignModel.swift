@@ -199,6 +199,10 @@ final class SignModel {
             state = .done(app)
         } catch {
             if let message = PortalModel.message(for: error) {
+                LastFailure.record(LastFailure(
+                    stage: "sign", appName: info.name, bundleId: info.bundleId, sizeBytes: Int64(info.sizeBytes),
+                    extensions: Int(info.extensionCount), signing: options.certificate == nil ? "Apple ID" : ".p12",
+                    error: message, date: .now))
                 state = .failed(message)
             } else {
                 state = .ready(info, file) // cancelled: back to options
