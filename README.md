@@ -75,7 +75,6 @@ isideload and apple-codesign-quick are vendored under `vendor/` with small patch
 - Not affiliated with Apple. Uses the same private Apple endpoints Xcode does; Apple can change or block them, and using them may go against Apple's terms.
 - Your Apple ID password stays in your device's Keychain and is sent only to Apple. Sign-in uses an anisette server (default `ani.iloader.app`), which never sees your password.
 - Apple limits development certificates. Signer asks before revoking one; revoking breaks every app signed with it.
-- Only sideload apps you have the right to use. No pirated or malicious apps.
 - No warranty: provided as-is.
 
 ## License
