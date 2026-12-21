@@ -80,9 +80,9 @@ struct SourcesView: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "square.grid.2x2.fill")
                                         .font(.title3)
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(Color.theme)
                                         .frame(width: 40, height: 40)
-                                        .background(Color.accentColor.opacity(0.15),
+                                        .background(Color.theme.opacity(0.15),
                                                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("All Apps").font(.headline)

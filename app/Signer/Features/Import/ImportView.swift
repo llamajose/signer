@@ -108,7 +108,7 @@ private struct ImportDropZone: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
-                        .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.4))
+                        .foregroundStyle(targeted ? Color.theme : Color.secondary.opacity(0.4))
                 }
                 .glassCard(padding: 0)
                 .dropDestination(for: URL.self) { urls, _ in

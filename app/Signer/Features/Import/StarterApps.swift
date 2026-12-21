@@ -92,9 +92,9 @@ struct StarterAppsCard: View {
                     HStack(spacing: 12) {
                         Image(systemName: app.icon)
                             .font(.title3)
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(Color.theme)
                             .frame(width: 36, height: 36)
-                            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(Color.theme.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(app.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             Text(app.detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)

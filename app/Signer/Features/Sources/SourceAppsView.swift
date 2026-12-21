@@ -174,8 +174,8 @@ struct SourceAppFilterChips: View {
         .font(.caption.weight(.medium))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(removable ? Color.accentColor.opacity(0.16) : Color(.secondarySystemFill), in: Capsule())
-        .foregroundStyle(removable ? Color.accentColor : Color.primary)
+        .background(removable ? Color.theme.opacity(0.16) : Color(.secondarySystemFill), in: Capsule())
+        .foregroundStyle(removable ? Color.theme : Color.primary)
     }
 }
 

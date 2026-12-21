@@ -1,36 +1,64 @@
 # Signer
 
-On-device iOS app signer. Signs and installs IPAs with your own Apple ID (free or paid),
-like iloader/Sideloadly, but running on the iPhone itself with a pairing file and a 10.7.0.1 loopback.
+Sign and install IPAs right on your iPhone or iPad, with your own Apple ID (free or paid) or a `.p12`. No computer after setup.
 
 > [!WARNING]
-> **This is a vibecoded project.** Most of the code was written with an AI assistant and has
-> only been tested by one person on their own devices. Read the disclaimers below before using it.
+> **Vibecoded project.** Most of the code was written with an AI assistant and tested by one person on their own devices. Use a secondary Apple ID and read the [disclaimers](#disclaimers).
 
 ## Features
 
-- Sign and install IPAs on the iPhone itself, with an Apple ID (free or paid) or your own `.p12` + `.mobileprovision`
+- Sign with an Apple ID or your own `.p12` + `.mobileprovision`
 - Customize before signing: name, icon, bundle ID, version, 120 Hz, increased memory, Info.plist edits
-- Tweak injection (`.dylib`, `.deb`, `.framework`) with bundled ElleKit, plus a Cydia/Sileo repo browser
-- AltStore/SideStore sources with one-tap installs and auto-update; import your source list from Feather, KSign, ESign or any list of links
-- Share an IPA or source link to Signer from any app
-- One-tap SideStore and LiveContainer setup, sending the pairing file to SideStore, StikDebug and other apps, and opening IPAs in LiveContainer
-- Refresh apps before they expire, in the foreground or in the background
-- Certificate check that warns when your signing certificate is revoked or expired
-- Shortcuts actions and Launch with JIT through StikDebug
-- Developer portal browser for App IDs, certificates, profiles and devices
-- No LocalDevVPN needed: built-in loopback through the free WireGuard app, plus on-device pairing on iOS 27
+- Tweaks (`.dylib`, `.deb`, `.framework`) with bundled ElleKit, and a Cydia/Sileo repo browser
+- AltStore/SideStore sources with auto-update; import your list from Feather, KSign or ESign
+- One-tap SideStore and LiveContainer setup
+- Send your pairing file to SideStore, StikDebug and other apps
+- Auto-refresh before apps expire, Shortcuts actions, JIT through StikDebug
+- Share an IPA or link to Signer from any app
+- Light/dark mode and theme colors
+- Report a Problem with redacted diagnostics
 
-## Tweak injection
+## Install
 
-Tweaks are copied into `<App>.app/Frameworks/`, a `LC_LOAD_DYLIB` is added to the main executable
-(in the existing header padding, so nothing else moves), and any reference to CydiaSubstrate /
-libsubstrate / libsubstitute is redirected to the bundled [ElleKit](https://github.com/evelyneee/ellekit).
-Objective-C hooks work without a jailbreak; tweaks that patch C functions usually need JIT.
-App Store IPAs must be decrypted first. `tools/test-tweak/build.sh` builds a small test tweak (`.dylib`
-and rootless `.deb`) that shows an alert when it loads.
+1. Download `Signer-x.y.z-unsigned.ipa` from [Releases](https://github.com/llamajose/signer/releases/latest).
+2. Sideload it once with SideStore, AltStore, Sideloadly or iloader (iOS 17+).
+3. Open Signer › **Settings** and sign in with your Apple ID.
+4. Set up a **Connection** (see below).
+5. Add a **Pairing File** (see below).
+6. Import an IPA on the **Import** tab and tap **Sign & Install**.
 
-## Third-party code
+## Getting a pairing file
+
+Signer needs your device's pairing file to install apps. Pick one way:
+
+- **On the device (iOS 27+):** Settings › Pairing File › **Create on This iPhone**, then iOS Settings › Privacy & Security › Developer Mode › **Pair with Signer**.
+- **From [iloader](https://github.com/nab138/iloader/releases/latest)** on a Mac, Windows or Linux computer:
+  1. Plug in your iPhone and open iloader.
+  2. Go to **Manage Pairing File** › **Advanced: Export Pairing File** and save it.
+  3. AirDrop it to your iPhone or put it in Files.
+  4. In Signer: Settings › Pairing File › **Import Pairing File**.
+- **From StikDebug or another tool:** export the file there, then import it in Signer.
+
+Keep it private: anyone with it can install apps on your device.
+
+## Connection
+
+iOS only lets Signer talk to the device's install service through a VPN loopback. The free option:
+
+1. Install [WireGuard](https://apps.apple.com/app/id1441195209).
+2. In Signer: Settings › Connection › **WireGuard (built-in)** › Set Up WireGuard, and share the tunnel to WireGuard.
+3. Turn the tunnel on in WireGuard.
+
+Proxy apps that loop `10.7.0.1` back (see Settings › Connection) and LocalDevVPN (pulled from the App Store in December 2026, still works if you have it) also work. iOS runs one VPN at a time.
+
+## FAQ
+
+- **Free or paid Apple ID?** Both work. Free accounts: apps last 7 days, 3 apps at a time, 10 new App IDs a week. Paid: apps last a year.
+- **Apps expire?** Signer refreshes them in the background (or with the Shortcuts action) before they do.
+- **More than 3 apps on a free account?** Use LiveContainer: it runs any number of apps in one slot.
+- **Something broke?** Settings › Report a Problem, then open a GitHub issue with the diagnostics file.
+
+## Credits
 
 - [isideload](https://github.com/nab138/isideload) (MIT): Apple ID auth, developer portal, signing, install
 - [idevice](https://github.com/jkcoxson/idevice) (MIT): device communication, RemotePairing tunnel
@@ -44,70 +72,12 @@ isideload and apple-codesign-quick are vendored under `vendor/` with small patch
 
 ## Disclaimers
 
-- **Not affiliated with Apple.** Signer is not made, endorsed or supported by Apple. "Apple",
-  "iPhone", "Xcode" and related names are Apple's trademarks.
-- **Uses private Apple APIs.** Sign-in and the developer portal go through the same private
-  endpoints Xcode uses (via [isideload](https://github.com/nab138/isideload)). Apple can change or
-  block them at any time, and using them may go against Apple's terms. You use this at your own risk.
-- **Your Apple ID.** Your email and password are stored only in this device's Keychain and are sent
-  only to Apple. A secondary Apple ID is still strongly recommended. Apple can lock or flag
-  accounts for unusual sign-in activity.
-- **Third-party anisette servers.** Sign-in needs anisette data from a remote server
-  (default: `ani.iloader.app`). That server sees your device's anisette requests, not your password.
-  You can point the app at your own server.
-- **Certificates.** Apple limits how many development certificates an account can have. If the
-  limit is hit, Signer asks before revoking anything. Revoking a certificate immediately breaks
-  every app signed with it, including apps from Xcode or other sideloaders.
-- **p12 + mobileprovision export only works with a paid Apple Developer Program account.** Free
-  accounts can't create the wildcard App ID it needs, and free certificates expire every 7 days.
-  Anyone with the exported zip can sign apps as your team, so keep it private.
-- **Only sideload apps you have the right to use.** Don't use this to distribute pirated or
-  malicious apps.
-- **No warranty.** Provided as-is. The authors aren't responsible for lost data, revoked
-  certificates, locked accounts, or anything else that happens from using it.
-
-## Layout
-
-| Path | What |
-|---|---|
-| `core/` | Rust core (`signer_core`): wraps [isideload](https://github.com/nab138/isideload) for Apple ID auth, dev portal, signing and install. Exposed to Swift via UniFFI. |
-| `tools/uniffi-bindgen/` | Pinned UniFFI bindgen used by the build script. |
-| `scripts/build-core.sh` | Builds the core for device + simulator, generates Swift bindings, packages `SignerCore.xcframework`. |
-| `app/` | SwiftUI app. Xcode project is generated from `app/project.yml` with XcodeGen. |
-
-## Build
-
-Requires Xcode, Rust (`rustup`), and XcodeGen (`brew install xcodegen`).
-
-```sh
-./scripts/build-core.sh        # Rust → app/Frameworks/SignerCore.xcframework + Swift bindings
-cd app && xcodegen             # generates Signer.xcodeproj
-open Signer.xcodeproj
-```
-
-`app/project.yml` sets `DEVELOPMENT_TEAM` to the author's team. Change it to your own team ID
-(Xcode → Settings → Accounts) before building.
-
-Re-run `build-core.sh` after any change under `core/`, and `xcodegen` after adding or removing Swift files. `PROFILE=dev ./scripts/build-core.sh` builds faster for iteration.
-
-## Testing the sign-in path from the Mac
-
-```sh
-cargo run -p signer-core --example signin_smoke -- someone@example.com wrongpassword
-```
-
-```sh
-cargo run -p signer-core --example inspect -- ~/Downloads/*.ipa
-SIGNER_TEST_IPA=path/to/app.ipa cargo test -p signer-core --lib -- --ignored
-```
-
-The first prints what Signer reads from IPAs; the second runs extract → bundle-ID/name edits → repackage on a real IPA (no signing).
-
-The sign-in smoke test runs the same Rust sign-in code the app uses (anisette provisioning + Apple's SRP handshake) with an in-memory store. A fake account should end with `Auth error -20970`.
+- Not affiliated with Apple. Uses the same private Apple endpoints Xcode does; Apple can change or block them, and using them may go against Apple's terms.
+- Your Apple ID password stays in your device's Keychain and is sent only to Apple. Sign-in uses an anisette server (default `ani.iloader.app`), which never sees your password.
+- Apple limits development certificates. Signer asks before revoking one; revoking breaks every app signed with it.
+- Only sideload apps you have the right to use. No pirated or malicious apps.
+- No warranty: provided as-is.
 
 ## License
 
-Signer's own code is under the [MIT License](LICENSE). Vendored and bundled third-party code
-keeps its own license (see above).
-
-Uses private Apple developer APIs via isideload. Use at your own risk.
+[MIT](LICENSE). Bundled third-party code keeps its own license. Developer notes: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

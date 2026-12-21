@@ -87,8 +87,10 @@ struct PairingFileView: View {
                     }
                 }
             } footer: {
-                Text("Use iloader's pairing file, a RemotePairing (JIT) file from StikDebug, or create one here. Anyone with it can install apps on this \(Device.model), so keep it private.")
+                Text("Anyone with this file can install apps on this \(Device.model), so keep it private.")
             }
+
+            howToGetOne
         }
         .navigationTitle("Pairing File")
         .task(id: portal.hasPairingFile && portal.vpnConnected) { await loadApps() }
@@ -96,6 +98,37 @@ struct PairingFileView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.types) { result in
             if case .success(let url) = result { portal.importPairingFile(from: url) }
         }
+    }
+
+    // MARK: How to get one
+
+    private var howToGetOne: some View {
+        Section {
+            if DevicePairing.supported {
+                help("iphone.radiowaves.left.and.right", "On this \(Device.model) (iOS 27+)",
+                     "Tap Create on This \(Device.model) above. No computer needed.")
+            }
+            help("laptopcomputer", "From iloader (computer)",
+                 "1. Install iloader on a Mac, Windows or Linux computer and plug in your \(Device.model).\n2. In iloader, open Manage Pairing File.\n3. Choose Advanced: Export Pairing File and save it.\n4. AirDrop it to your \(Device.model), or put it in Files.\n5. Tap Import Pairing File above.")
+            help("ant", "From StikDebug or another app",
+                 "Export or share the pairing file from that app, then tap Import Pairing File above.")
+            Link(destination: URL(string: "https://github.com/nab138/iloader/releases/latest")!) {
+                Label("Get iloader", systemImage: "arrow.down.circle")
+            }
+        } header: {
+            Text("How to Get One")
+        }
+    }
+
+    private func help(_ icon: String, _ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.title3).foregroundStyle(.tint).frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(text).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: Send to apps

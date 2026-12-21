@@ -125,7 +125,7 @@ struct ImportSourcesView: View {
                 ProgressView().frame(width: 24)
             case .ready:
                 Image(systemName: item.selected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(item.selected ? Color.accentColor : .secondary)
+                    .font(.title3).foregroundStyle(item.selected ? Color.theme : .secondary)
                     .frame(width: 24)
             case .failed:
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).frame(width: 24)

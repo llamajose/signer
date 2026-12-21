@@ -45,6 +45,9 @@ struct RootView: View {
                 }
             }
         }
+        // Settings › Appearance.
+        .tint(AppAppearance.shared.theme.color)
+        .preferredColorScheme(AppAppearance.shared.mode.scheme)
     }
 }
 

@@ -24,6 +24,20 @@ struct AccountView: View {
                 }
 
                 deviceSection
+                Section {
+                    NavigationLink {
+                        AppearanceView()
+                    } label: {
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                Text(AppAppearance.shared.mode.title).foregroundStyle(.secondary)
+                                Circle().fill(Color.theme).frame(width: 12, height: 12)
+                            }
+                        } label: {
+                            Label("Appearance", systemImage: "paintpalette")
+                        }
+                    }
+                }
                 signingSection
                 AppsSection()
                 advancedSection

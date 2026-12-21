@@ -86,8 +86,8 @@ struct DevicePairingView: View {
             Text("\(number)")
                 .font(.subheadline.weight(.bold))
                 .frame(width: 26, height: 26)
-                .background(Color.accentColor.opacity(0.18), in: Circle())
-                .foregroundStyle(Color.accentColor)
+                .background(Color.theme.opacity(0.18), in: Circle())
+                .foregroundStyle(Color.theme)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary)
