@@ -42,10 +42,3 @@ body:
     attributes:
       label: Diagnostics
       description: Drag the Signer-diagnostics file here.
-  - type: checkboxes
-    id: piracy
-    attributes:
-      label: Rules
-      options:
-        - label: This isn't about a pirated or cracked app.
-          required: true
