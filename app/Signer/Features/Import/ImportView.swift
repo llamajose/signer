@@ -894,7 +894,7 @@ struct InstallSection: View {
     }
 
     private func install() {
-        Task { await installer.install(current, library: library, portal: portal) }
+        Task { await refresher.install(current) }
     }
 
     struct MismatchFix {

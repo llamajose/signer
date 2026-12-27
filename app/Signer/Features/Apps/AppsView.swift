@@ -168,7 +168,7 @@ struct AppsView: View {
     }
 
     private func install(_ app: LibraryApp) {
-        Task { await installer.install(app, library: library, portal: portal) }
+        Task { await refresher.install(app) }
     }
 
     private func refresh(_ app: LibraryApp) {

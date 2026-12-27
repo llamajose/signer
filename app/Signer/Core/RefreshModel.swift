@@ -90,6 +90,20 @@ final class RefreshModel {
         return false
     }
 
+    /// Installs the signed copy Signer kept. If iOS says that copy's signature is
+    /// broken, installing it again can't work, so sign it again and install that.
+    @discardableResult
+    func install(_ app: LibraryApp) async -> Bool {
+        guard progress[app.id] == nil else { return false }
+        errors[app.id] = nil
+        if await installer.install(app, library: library, portal: portal) { return true }
+        guard let error = installer.errors[app.id],
+              error.contains("0xe8008017") || error.contains("Failed to verify code signature") else { return false }
+        LogStore.shared.append(level: .warn, target: "app",
+                               message: "iOS rejected the saved copy of \(app.name); signing it again")
+        return await refresh(library.apps.first { $0.id == app.id } ?? app)
+    }
+
     /// Signed in, pairing file imported and LocalDevVPN connected, without
     /// asking the user for anything.
     func readyForUnattendedInstall() async -> Bool {
