@@ -178,12 +178,16 @@ async fn sign_in_inner(
     let anisette_url = normalize_url(&anisette_url);
     tracing::info!("Using anisette server {anisette_url}");
 
-    let provider = RemoteV3AnisetteProvider::default()
-        .map_err(|e| CoreError::internal(format!("anisette setup failed: {e}")))?
-        .set_serial_number("0".to_string())
-        .set_storage(Box::new(ScopedStorage::anisette(store, &anisette_url)))
-        .set_client_info_override(Some(client_info_override()))
-        .set_url(&anisette_url);
+    let provider = || {
+        Ok::<_, CoreError>(
+            RemoteV3AnisetteProvider::default()
+                .map_err(|e| CoreError::internal(format!("anisette setup failed: {e}")))?
+                .set_serial_number("0".to_string())
+                .set_storage(Box::new(ScopedStorage::anisette(store.clone(), &anisette_url)))
+                .set_client_info_override(Some(client_info_override()))
+                .set_url(&anisette_url),
+        )
+    };
 
     let cancelled = Arc::new(AtomicBool::new(false));
     let two_factor = {
@@ -212,10 +216,21 @@ async fn sign_in_inner(
         }
     };
 
-    let login = AppleAccount::builder(&email)
-        .anisette_provider(provider)
-        .login(&password, two_factor)
+    let mut login = AppleAccount::builder(&email)
+        .anisette_provider(provider()?)
+        .login(&password, two_factor.clone())
         .await;
+
+    // -29004: Apple refuses this anisette identity before it looks at the
+    // account. A new identity usually passes, so replace it and try once more.
+    if login.as_ref().is_err_and(|e| e.to_string().contains("Auth error -29004")) {
+        tracing::warn!("Apple refused the saved anisette identity (-29004); retrying with a new one");
+        reset_anisette_state(anisette_url.clone())?;
+        login = AppleAccount::builder(&email)
+            .anisette_provider(provider()?)
+            .login(&password, two_factor)
+            .await;
+    }
 
     let mut account = match login {
         Ok(account) => account,
