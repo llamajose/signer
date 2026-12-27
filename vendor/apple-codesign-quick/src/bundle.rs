@@ -452,19 +452,11 @@ fn walk_files_pruned(
 }
 
 fn should_hash_resource(relative: &str, executable: &str) -> bool {
-    if relative == executable || relative.starts_with(FAIRPLAY_DIR) {
-        return false;
-    }
-
-    for nested_root in ["Frameworks/", "PlugIns/", "Extensions/"] {
-        if let Some(rest) = relative.strip_prefix(nested_root)
-            && rest.contains('/')
-        {
-            return false;
-        }
-    }
-
-    true
+    // Signer patch: files in subfolders of Frameworks/, PlugIns/ and Extensions/
+    // are sealed too. Nested bundles never get here (the walk skips them), so
+    // anything left is a plain folder like GeckoView.framework/Frameworks/res.
+    // Leaving those out made iOS reject the app with 0xe8008017.
+    relative != executable && !relative.starts_with(FAIRPLAY_DIR)
 }
 
 fn hash_bundle_file(bundle_path: &Path, path: &Path) -> Result<FileHash> {
@@ -659,6 +651,29 @@ mod tests {
         let hashes = hash_resource_files(&test_root, &bundle_files.resource_files).unwrap();
         let expected_sha256: [u8; 32] = sha2::Sha256::digest(b"signed").into();
         assert_eq!(hashes[0].sha256, expected_sha256);
+
+        fs::remove_dir_all(test_root).unwrap();
+    }
+
+    #[test]
+    fn plain_folders_in_frameworks_are_sealed() {
+        let test_root = std::env::temp_dir().join(format!(
+            "apple-codesign-plain-folders-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let resource = test_root.join("Frameworks/res/locale/dom.properties");
+        let nested = test_root.join("Frameworks/Example.framework");
+        fs::create_dir_all(resource.parent().unwrap()).unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(&resource, b"resource").unwrap();
+        fs::write(nested.join("Info.plist"), b"nested").unwrap();
+
+        let files = collect_own_bundle_files(&test_root, "Main", &[nested]).unwrap();
+        assert_eq!(files.resource_files, vec![resource]);
 
         fs::remove_dir_all(test_root).unwrap();
     }

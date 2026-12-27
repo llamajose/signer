@@ -21,6 +21,8 @@ Source: https://github.com/Dadoum/apple-crates. Changed files:
 
 - `src/bundle.rs`: Mach-O files without a file extension (for example `Frameworks/XUL`) are
   detected and signed.
+- `src/bundle.rs`: files in plain subfolders of `Frameworks/`, `PlugIns/` and `Extensions/` are
+  included in the signature. iOS rejected apps like Reynard without them (0xe8008017).
 
 The full source of this modified copy is in `vendor/apple-codesign-quick/`, so the library can be
 changed and rebuilt into Signer under the terms of the LGPL.

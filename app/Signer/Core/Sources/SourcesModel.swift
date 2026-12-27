@@ -536,7 +536,9 @@ final class SourcesModel {
                 linkChanged.remove(app.id)
             }
             let newVersion = library.apps.first { $0.id == app.id }?.version ?? version
-            LogStore.shared.append(level: .info, target: "sources", message: "Updated \(app.name) to \(newVersion)")
+            LogStore.shared.append(level: installed ? .info : .warn, target: "sources",
+                                   message: installed ? "Updated \(app.name) to \(newVersion)"
+                                                      : "Signed \(app.name) \(newVersion), but it isn't installed yet")
         } else {
             // Signing failed: put the old IPA back so refresh keeps working.
             try? fm.removeItem(at: original)
