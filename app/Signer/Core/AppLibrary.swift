@@ -33,6 +33,8 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     var updateChoice: UpdateChoice?
     /// The direct link this app was downloaded from, if any.
     var link: LinkOrigin?
+    /// Offer GitHub pre-releases as updates too.
+    var includePrereleases: Bool?
 
     struct LinkOrigin: Codable, Hashable {
         var url: URL
@@ -60,6 +62,8 @@ struct LibraryApp: Codable, Identifiable, Hashable {
         var bundleIdentifier: String
         /// The app's name in that source, for sources with several apps sharing a bundle ID.
         var appName: String? = nil
+        /// The GitHub release this copy was made from, when known.
+        var release: ReleaseMark? = nil
     }
 
     var daysLeft: Int {
@@ -112,6 +116,7 @@ final class AppLibrary {
             if app.autoUpdate == nil { app.autoUpdate = previous.autoUpdate }
             if app.updateChoice == nil { app.updateChoice = previous.updateChoice }
             if app.link == nil { app.link = previous.link }
+            if app.includePrereleases == nil { app.includePrereleases = previous.includePrereleases }
         }
         apps.insert(app, at: 0)
         save()

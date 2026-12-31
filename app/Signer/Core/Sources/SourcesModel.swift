@@ -31,6 +31,8 @@ final class SourcesModel {
     private(set) var downloadErrors: [String: String] = [:]
     /// Background downloads (keep going when Signer is in the background).
     @ObservationIgnored let queue = DownloadQueue()
+    /// Latest and pre-release versions, for apps hosted on GitHub.
+    @ObservationIgnored let github = GitHubReleases()
 
     /// Progress of running downloads, keyed by SourceApp.id (new installs)
     /// or LibraryApp.id (updates).
@@ -187,8 +189,74 @@ final class SourcesModel {
     }
 
     func availableUpdate(for app: LibraryApp) -> (app: SourceApp, version: SourceVersion)? {
-        guard let source = sourceApp(for: app), let latest = source.latest, latest.isNewer(than: app) else { return nil }
+        guard let source = sourceApp(for: app) else { return nil }
+        // On a pre-release, or asked to include them: follow GitHub's releases.
+        let installed = app.source?.release
+        if app.includePrereleases == true || installed?.prerelease == true {
+            if let pair = releases(for: source), pair.latest != nil || pair.prerelease != nil {
+                let about = source.versions.first { $0.version == app.version }?.date ?? app.signedAt
+                let update = ReleasePicker.update(
+                    pair, includePrereleases: app.includePrereleases == true, installed: installed,
+                    installedVersion: app.version, fallbackDate: about)
+                return update.map { (source, sourceVersion($0, of: source, label: $0.updateLabel)) }
+            }
+            // Without GitHub's answer the source's version could be older than the pre-release.
+            if installed?.prerelease == true { return nil }
+        }
+        guard let latest = source.latest, latest.isNewer(than: app) else { return nil }
         return (source, latest)
+    }
+
+    // MARK: GitHub releases
+
+    /// "owner/repo" for apps whose IPA is a GitHub release file.
+    func githubRepo(for app: SourceApp) -> String? {
+        app.versions.lazy.compactMap { ReleasePicker.parts(of: $0.downloadURL)?.repo }.first
+    }
+
+    /// Latest and Pre-release, once GitHub has answered.
+    func releases(for app: SourceApp) -> ReleasePicker.Pair? {
+        guard let parts = app.versions.lazy.compactMap({ ReleasePicker.parts(of: $0.downloadURL) }).first,
+              let all = github.releases(parts.repo) else { return nil }
+        return ReleasePicker.pair(all, like: parts.file)
+    }
+
+    func loadReleases(for app: SourceApp, maxAge: TimeInterval = 30 * 60) async {
+        guard let repo = githubRepo(for: app) else { return }
+        await github.load(repo, maxAge: maxAge)
+    }
+
+    func isPrerelease(_ version: SourceVersion) -> Bool {
+        guard let parts = ReleasePicker.parts(of: version.downloadURL) else { return false }
+        return github.releases(parts.repo)?.first { $0.tag == parts.tag }?.prerelease == true
+    }
+
+    /// A release as something Get and Update can download.
+    func sourceVersion(_ build: ReleaseBuild, of app: SourceApp, label: String? = nil) -> SourceVersion {
+        let known = app.versions.first { $0.downloadURL == build.url }
+        return SourceVersion(version: label ?? build.title, buildVersion: nil, date: build.date, notes: build.notes,
+                             downloadURL: build.url, size: build.size,
+                             minOSVersion: known?.minOSVersion, maxOSVersion: known?.maxOSVersion)
+    }
+
+    /// Remembers which release a download is, so later updates compare with it.
+    private func mark(_ version: SourceVersion, of app: SourceApp) -> ReleaseMark? {
+        guard let parts = ReleasePicker.parts(of: version.downloadURL) else { return nil }
+        let pair = releases(for: app)
+        let build = [pair?.prerelease, pair?.latest].compactMap { $0 }.first { $0.url == version.downloadURL }
+        return ReleaseMark(tag: parts.tag, date: build?.date ?? version.date, prerelease: isPrerelease(version))
+    }
+
+    func setIncludePrereleases(_ app: LibraryApp, _ on: Bool) {
+        library.update(app.id) { $0.includePrereleases = on ? true : nil }
+        if on, let source = sourceApp(for: app) { Task { await loadReleases(for: source) } }
+    }
+
+    /// Asks GitHub about the library apps that follow its releases.
+    private func checkReleases(maxAge: TimeInterval) async {
+        for app in library.apps where app.includePrereleases == true || app.source?.release?.prerelease == true {
+            if let source = sourceApp(for: app) { await loadReleases(for: source, maxAge: maxAge) }
+        }
     }
 
     /// An update from either a source or the app's link.
@@ -315,6 +383,7 @@ final class SourcesModel {
             }
             group.addTask { await self.checkLinks() }
         }
+        await checkReleases(maxAge: force ? 5 * 60 : 30 * 60)
     }
 
     func refresh(_ url: URL) async {
@@ -342,7 +411,8 @@ final class SourcesModel {
         queue.start(DownloadJob(
             id: UUID().uuidString, kind: .get, key: app.id, appName: app.name, version: version.version,
             sourceURL: app.sourceURL, bundleIdentifier: app.bundleIdentifier,
-            downloadURL: version.downloadURL, iconURL: app.iconURL, expectedBytes: version.size))
+            downloadURL: version.downloadURL, iconURL: app.iconURL, expectedBytes: version.size,
+            release: mark(version, of: app)))
     }
 
     func isUpdating(_ app: LibraryApp) -> Bool { isDownloading(app.id) }
@@ -407,7 +477,8 @@ final class SourcesModel {
             return DownloadJob(
                 id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: version.version,
                 sourceURL: sourceApp.sourceURL, bundleIdentifier: sourceApp.bundleIdentifier,
-                downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size)
+                downloadURL: version.downloadURL, iconURL: sourceApp.iconURL, expectedBytes: version.size,
+                release: mark(version, of: sourceApp))
         case .link(let url):
             return DownloadJob(
                 id: UUID().uuidString, kind: .update, key: app.id, appName: app.name, version: update.label,
@@ -461,7 +532,8 @@ final class SourcesModel {
             }
             guard let (taken, file) = queue.take(job.id) else { continue }
             let sourceApp = sourceApp(forJob: taken)
-            if await finishUpdate(app, file: file, sourceApp: sourceApp, version: taken.version, interactive: false) {
+            if await finishUpdate(app, file: file, sourceApp: sourceApp, version: taken.version, release: taken.release,
+                                  interactive: false) {
                 updated.append("\(app.name) \(taken.version)")
             } else {
                 waiting.append(app.name)
@@ -478,7 +550,7 @@ final class SourcesModel {
     /// True when it was re-signed and installed.
     @discardableResult
     private func finishUpdate(_ app: LibraryApp, file: URL, sourceApp: SourceApp?, version: String,
-                              interactive: Bool = true) async -> Bool {
+                              release: ReleaseMark? = nil, interactive: Bool = true) async -> Bool {
         let fm = FileManager.default
         let folder = library.folder(for: app)
         let original = folder.appendingPathComponent("original.ipa")
@@ -518,7 +590,7 @@ final class SourcesModel {
             if let sourceApp {
                 $0.source = LibraryApp.SourceLink(sourceURL: sourceApp.sourceURL, sourceName: sourceApp.sourceName,
                                                   bundleIdentifier: sourceApp.bundleIdentifier,
-                                                  appName: sourceApp.name)
+                                                  appName: sourceApp.name, release: release)
             }
         }
         if !turnedOn.isEmpty {
@@ -543,6 +615,7 @@ final class SourcesModel {
             // Signing failed: put the old IPA back so refresh keeps working.
             try? fm.removeItem(at: original)
             try? fm.moveItem(at: previous, to: original)
+            library.update(app.id) { $0.source = app.source }
         }
         return resigned && installed
     }
@@ -643,7 +716,8 @@ final class SourcesModel {
                 sourceURL: job.sourceURL,
                 sourceName: sourceApp?.sourceName ?? sources[job.sourceURL]?.name ?? "Source",
                 bundleIdentifier: job.bundleIdentifier,
-                appName: sourceApp?.name ?? job.appName)
+                appName: sourceApp?.name ?? job.appName,
+                release: job.release)
             model.selectedTab = .import
             await signer.loadFromSource(file, preset: preset, turnedOn: turnedOn, source: link)
         case .update:
@@ -653,7 +727,7 @@ final class SourcesModel {
             }
             guard !refresher.isRefreshing(app), let (job, file) = queue.take(jobID) else { return }
             model.selectedTab = .apps
-            await finishUpdate(app, file: file, sourceApp: sourceApp, version: job.version)
+            await finishUpdate(app, file: file, sourceApp: sourceApp, version: job.version, release: job.release)
         case .link:
             guard !signer.isBusy else {
                 model.selectedTab = .import // stays in the downloads list as ready

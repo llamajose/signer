@@ -86,6 +86,14 @@ struct AppsView: View {
                                             Label("Update Automatically", systemImage: "arrow.triangle.2.circlepath")
                                         }
                                     }
+                                    if let source = sources.sourceApp(for: app), sources.githubRepo(for: source) != nil {
+                                        Toggle(isOn: Binding(
+                                            get: { app.includePrereleases == true },
+                                            set: { sources.setIncludePrereleases(app, $0) }
+                                        )) {
+                                            Label("Include Pre-releases", systemImage: "flask")
+                                        }
+                                    }
                                     Button("Edit & Re-sign", systemImage: "slider.horizontal.3") { edit(app) }
                                         .disabled(busy(app) || signer.isBusy)
                                     if let update = sources.pendingUpdate(for: app) {
@@ -346,11 +354,13 @@ private struct AppRow: View {
                 HStack(spacing: 6) {
                     Text(app.name).font(.headline).lineLimit(1)
                     if let version = app.version {
-                        Text(version).font(.caption).foregroundStyle(.secondary)
+                        Text(version).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if let update = sources.pendingUpdate(for: app) {
                         Badge(text: update.label == "New Build" ? "New Build" : "Update \(update.label)",
                               color: .accentColor)
+                            .lineLimit(1)
+                            .layoutPriority(1)
                     } else if sources.needsUpdateSourceChoice(app) {
                         Badge(text: "Pick Update Source", color: .orange)
                     }

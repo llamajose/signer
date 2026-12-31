@@ -35,6 +35,8 @@ struct SourceAppDetailView: View {
                 }
             }
 
+            releases(app, installed: installed)
+
             if !app.automaticOptions.isEmpty || !app.entitlements.isEmpty {
                 Section {
                     ForEach(app.automaticOptions, id: \.self) { option in
@@ -143,6 +145,39 @@ struct SourceAppDetailView: View {
         }
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: app.id) { await sources.loadReleases(for: app) }
+    }
+
+    // MARK: Releases
+
+    /// Latest and Pre-release side by side, for apps hosted on GitHub.
+    @ViewBuilder
+    private func releases(_ app: SourceApp, installed: LibraryApp?) -> some View {
+        if let repo = sources.githubRepo(for: app) {
+            let pair = sources.releases(for: app)
+            let updatesFromHere = installed.flatMap { sources.sourceApp(for: $0)?.id } == app.id
+            if pair?.prerelease != nil || updatesFromHere {
+                Section {
+                    if let latest = pair?.latest { ReleaseRow(app: app, build: latest) }
+                    if let prerelease = pair?.prerelease { ReleaseRow(app: app, build: prerelease) }
+                    if let installed, updatesFromHere {
+                        Toggle("Include Pre-releases", isOn: Binding(
+                            get: { installed.includePrereleases == true },
+                            set: { sources.setIncludePrereleases(installed, $0) }))
+                    }
+                } header: {
+                    Text("Releases")
+                } footer: {
+                    if let error = sources.github.error(repo) {
+                        Text("Couldn't check GitHub for pre-releases. \(error)")
+                    } else if installed != nil, updatesFromHere {
+                        Text("Pre-releases are early versions and can be broken. With this on, Signer offers them as updates too. When a newer stable version comes out, you get that one.")
+                    } else {
+                        Text("Pre-releases are early versions and can be broken.")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Header
@@ -182,6 +217,12 @@ struct SourceAppDetailView: View {
         .glassCard()
     }
 
+    /// The newer version this page's Update button installs.
+    private func update(_ app: SourceApp, for installed: LibraryApp) -> SourceVersion? {
+        if sources.sourceApp(for: installed)?.id == app.id { return sources.availableUpdate(for: installed)?.version }
+        return app.latest.flatMap { $0.isNewer(than: installed) ? $0 : nil }
+    }
+
     @ViewBuilder
     private func action(_ app: SourceApp, installed: LibraryApp?) -> some View {
         let progressKey = installed.map(\.id) ?? app.id
@@ -201,7 +242,7 @@ struct SourceAppDetailView: View {
             ProgressView(value: Double(progress.fraction)) {
                 Text(progress.stage + "…").font(.caption).foregroundStyle(.secondary)
             }
-        } else if let installed, let latest = app.latest, latest.isNewer(than: installed) {
+        } else if let installed, let latest = update(app, for: installed) {
             // Updates only come from one source; updating from another one switches to it.
             let fromHere = sources.sourceApp(for: installed)?.id == app.id
             VStack(spacing: 6) {
@@ -239,6 +280,33 @@ struct SourceAppDetailView: View {
     }
 }
 
+private struct ReleaseRow: View {
+    @Environment(SourcesModel.self) private var sources
+    let app: SourceApp
+    let build: ReleaseBuild
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(build.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Badge(text: build.prerelease ? "Pre-release" : "Latest", color: build.prerelease ? .orange : .green)
+                }
+                Text(build.date.formatted(date: .abbreviated, time: .omitted) + " · "
+                     + ByteCountFormatter.string(fromByteCount: build.size, countStyle: .file))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Get") { Task { await sources.get(app, version: sources.sourceVersion(build, of: app)) } }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(sources.isDownloading(app.id))
+                .accessibilityLabel("Get \(build.title), \(build.prerelease ? "pre-release" : "latest")")
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 private struct VersionRow: View {
     @Environment(SourcesModel.self) private var sources
     @Environment(SignModel.self) private var signer
@@ -250,7 +318,11 @@ private struct VersionRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(version.version).font(.subheadline.weight(.semibold))
-                if isLatest { Badge(text: "Latest", color: .green) }
+                if sources.isPrerelease(version) {
+                    Badge(text: "Pre-release", color: .orange)
+                } else if isLatest {
+                    Badge(text: "Latest", color: .green)
+                }
                 Spacer()
                 if let date = version.date {
                     Text(date.formatted(date: .abbreviated, time: .omitted))

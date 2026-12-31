@@ -27,6 +27,8 @@ struct DownloadJob: Codable, Identifiable, Hashable {
     var state: State = .downloading
     /// Started by auto-update rather than by the user.
     var automatic: Bool?
+    /// The GitHub release being downloaded, when known.
+    var release: ReleaseMark?
 }
 
 /// Where download files live. Not tied to the main actor: the URLSession

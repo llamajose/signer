@@ -182,7 +182,8 @@ final class SignModel {
                 source: pendingSource,
                 autoUpdate: editing?.autoUpdate,
                 updateChoice: editing?.updateChoice,
-                link: pendingLink.map { LibraryApp.LinkOrigin(url: $0) } ?? editing?.link)
+                link: pendingLink.map { LibraryApp.LinkOrigin(url: $0) } ?? editing?.link,
+                includePrereleases: editing?.includePrereleases)
             let replaced = editing
             library.add(app)
             // Editing with a new bundle ID: drop the old entry too.
