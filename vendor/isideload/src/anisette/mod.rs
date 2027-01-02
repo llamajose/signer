@@ -80,7 +80,7 @@ impl AnisetteData {
             "pbe": "false",
             "prkgen": "true",
             "svct": "iCloud",
-            "capp": "Xcode"
+            "capp": "Signer"
         });
 
         for (key, value) in headers {

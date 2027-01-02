@@ -13,7 +13,7 @@ Source: https://github.com/nab138/isideload. Changed files:
   the bundle ID in Info.plist, and to skip the App Group.
 - `src/sideload/sign.rs`: optional removal of App Group and iCloud entitlements before signing.
 - `src/anisette/mod.rs`, `src/auth/grandslam.rs`: sign-in names its app and sends a serial number, from
-  upstream 629759e, 476ca11 and d5c6e65 (Apple errors -20970 and -29004 since 2026-12-25).
+  upstream 629759e, 476ca11, d5c6e65 and be83b0a (Apple errors -20970 and -29004 since 2026-12-25).
 
 ## apple-codesign-quick 0.1.0 (LGPL-2.1-or-later, Dadoum)
 

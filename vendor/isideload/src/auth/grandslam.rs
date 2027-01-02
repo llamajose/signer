@@ -218,10 +218,10 @@ impl GrandSlam {
             HeaderValue::from_str(&client_info.user_agent)?,
         );
         // Since 2026-12-25 Apple answers -20970 to requests that don't name their app.
-        headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Xcode"));
+        headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Signer"));
         headers.insert(
             "X-Apple-I-Client-Bundle-Id",
-            HeaderValue::from_static("com.apple.dt.Xcode"),
+            HeaderValue::from_static("com.llamajose.signer"),
         );
         headers.insert(
             "X-Xcode-Version",
@@ -232,7 +232,9 @@ impl GrandSlam {
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
         );
         // Without a serial number Apple refuses most new anisette identities (-29004).
-        headers.insert("X-Apple-I-SRL-NO", HeaderValue::from_static("C02000000000"));
+        // Since 2027-01-01 Apple answers -20970 to C02000000000, which every
+        // sideloading tool used; this is isideload 1.0.4's.
+        headers.insert("X-Apple-I-SRL-NO", HeaderValue::from_static("C02000010000"));
         headers.insert(
             reqwest::header::CONNECTION,
             HeaderValue::from_static("close"),
